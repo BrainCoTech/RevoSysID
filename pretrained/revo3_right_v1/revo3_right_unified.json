@@ -1,0 +1,2599 @@
+{
+  "schema": "revo3_unified_fusion_21dof_v2",
+  "side": "right",
+  "serial_number": "REVO3-UT2-R01",
+  "fit_mujoco_dt_s": 0.002,
+  "gravity": [
+    -9.81,
+    0.0,
+    0.0
+  ],
+  "thumb_differential": true,
+  "thumb_T": [
+    [
+      0.7071067811865475,
+      0.7071067811865475
+    ],
+    [
+      0.7071067811865475,
+      -0.7071067811865475
+    ]
+  ],
+  "joint_names": [
+    "right_middle_MPR_joint",
+    "right_middle_MCP_joint",
+    "right_middle_PIP_joint",
+    "right_middle_DIP_joint",
+    "right_thumb_CMP_joint",
+    "right_thumb_CMR_joint",
+    "right_thumb_MCP_joint",
+    "right_thumb_PIP_joint",
+    "right_thumb_DIP_joint",
+    "right_index_MPR_joint",
+    "right_index_MCP_joint",
+    "right_index_PIP_joint",
+    "right_index_DIP_joint",
+    "right_ring_MPR_joint",
+    "right_ring_MCP_joint",
+    "right_ring_PIP_joint",
+    "right_ring_DIP_joint",
+    "right_little_MPR_joint",
+    "right_little_MCP_joint",
+    "right_little_PIP_joint",
+    "right_little_DIP_joint"
+  ],
+  "joints": {
+    "right_middle_MPR_joint": {
+      "delay_ms": 17.219,
+      "current_obs_lead_ms": 1.882,
+      "tau_elec_s": 0.00687,
+      "i_bias_a": 0.00236,
+      "c_p_a_per_unit_rad": 1.46098,
+      "c_d_a_per_unit_rads": 0.78726,
+      "vel_mult": 1.0,
+      "i_max_pos_a": 0.5,
+      "i_max_neg_a": 0.5,
+      "i_cont_ratio": 0.65496,
+      "tau_i2t_s": 0.65,
+      "k_emf_a_per_rads": 0.00011,
+      "k_t_nm_per_a": 1.095847,
+      "armature": 0.0019138,
+      "link_a1": -0.21204,
+      "link_a2": 0.05032,
+      "k_elast_nm_per_rad": 0.028368,
+      "q_rest_rad": 0.12988,
+      "k_elast_quad_nm_per_rad2": 0.0,
+      "q_knee_rad": 0.50128,
+      "b_mech_nm_s_per_rad": 0.002962,
+      "tau_c_pos_nm": 0.000505,
+      "tau_c_neg_nm": 0.000537,
+      "tau_stribeck_nm": 0.006822,
+      "v_stribeck_rads": 0.25,
+      "v_smooth_rads": 0.06,
+      "mu_load": 0.0,
+      "backlash_rad": 0.008561,
+      "k_hyst_nm_per_rad": 0.071643,
+      "q_lo_rad": -0.349066,
+      "q_hi_rad": 0.436332,
+      "nom_kp_sdk": 2.0,
+      "nom_kd_sdk": 0.2,
+      "res_cap_nm": 0.045,
+      "res_weights": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "equivalent_si_mjcf": {
+        "stiffness_nm_per_rad": 3.202028,
+        "damping_nms_per_rad": 0.175506,
+        "armature_kgm2": 0.0019138,
+        "frictionloss_nm": 0.000252,
+        "effort_limit_cont_nm": 0.352901,
+        "effort_limit_peak_nm": 0.53881,
+        "jnt_stiffness_nm_per_rad": 0.028368,
+        "qpos_spring_rad": 0.129876
+      }
+    },
+    "right_middle_MCP_joint": {
+      "delay_ms": 15.746,
+      "current_obs_lead_ms": 2.149,
+      "tau_elec_s": 0.00945,
+      "i_bias_a": 0.01559,
+      "c_p_a_per_unit_rad": 1.65643,
+      "c_d_a_per_unit_rads": 0.67321,
+      "vel_mult": 1.0,
+      "i_max_pos_a": 0.5,
+      "i_max_neg_a": 0.5,
+      "i_cont_ratio": 0.83605,
+      "tau_i2t_s": 0.65,
+      "k_emf_a_per_rads": 0.00528,
+      "k_t_nm_per_a": 1.073034,
+      "armature": 0.0033083,
+      "link_a1": -0.16996,
+      "link_a2": 0.11124,
+      "k_elast_nm_per_rad": 0.033053,
+      "q_rest_rad": 0.04037,
+      "k_elast_quad_nm_per_rad2": 0.001107,
+      "q_knee_rad": 0.96211,
+      "b_mech_nm_s_per_rad": 0.002233,
+      "tau_c_pos_nm": 0.006938,
+      "tau_c_neg_nm": 0.072514,
+      "tau_stribeck_nm": 0.006886,
+      "v_stribeck_rads": 0.25,
+      "v_smooth_rads": 0.06,
+      "mu_load": 0.021749,
+      "backlash_rad": 0.017417,
+      "k_hyst_nm_per_rad": 0.516987,
+      "q_lo_rad": -0.087266,
+      "q_hi_rad": 1.570796,
+      "nom_kp_sdk": 2.0,
+      "nom_kd_sdk": 0.2,
+      "res_cap_nm": 0.045,
+      "res_weights": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "equivalent_si_mjcf": {
+        "stiffness_nm_per_rad": 3.55482,
+        "damping_nms_per_rad": 0.146709,
+        "armature_kgm2": 0.0033083,
+        "frictionloss_nm": 0.003469,
+        "effort_limit_cont_nm": 0.432228,
+        "effort_limit_peak_nm": 0.516988,
+        "jnt_stiffness_nm_per_rad": 0.033053,
+        "qpos_spring_rad": 0.040368
+      }
+    },
+    "right_middle_PIP_joint": {
+      "delay_ms": 16.383,
+      "current_obs_lead_ms": 2.276,
+      "tau_elec_s": 0.00608,
+      "i_bias_a": -0.00084,
+      "c_p_a_per_unit_rad": 1.09204,
+      "c_d_a_per_unit_rads": 0.46479,
+      "vel_mult": 1.0,
+      "i_max_pos_a": 0.5,
+      "i_max_neg_a": 0.5,
+      "i_cont_ratio": 0.8683,
+      "tau_i2t_s": 0.65,
+      "k_emf_a_per_rads": 0.00735,
+      "k_t_nm_per_a": 1.202032,
+      "armature": 0.0033353,
+      "link_a1": 0.08591,
+      "link_a2": 0.00963,
+      "k_elast_nm_per_rad": 0.035101,
+      "q_rest_rad": 0.61632,
+      "k_elast_quad_nm_per_rad2": 0.030947,
+      "q_knee_rad": 0.81484,
+      "b_mech_nm_s_per_rad": 0.005342,
+      "tau_c_pos_nm": 0.014056,
+      "tau_c_neg_nm": 0.013605,
+      "tau_stribeck_nm": 0.021045,
+      "v_stribeck_rads": 0.25,
+      "v_smooth_rads": 0.06,
+      "mu_load": 0.0579,
+      "backlash_rad": 0.028633,
+      "k_hyst_nm_per_rad": 0.172763,
+      "q_lo_rad": -0.174533,
+      "q_hi_rad": 1.570796,
+      "nom_kp_sdk": 2.0,
+      "nom_kd_sdk": 0.2,
+      "res_cap_nm": 0.045,
+      "res_weights": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "equivalent_si_mjcf": {
+        "stiffness_nm_per_rad": 2.62534,
+        "damping_nms_per_rad": 0.117081,
+        "armature_kgm2": 0.0033353,
+        "frictionloss_nm": 0.006802,
+        "effort_limit_cont_nm": 0.520189,
+        "effort_limit_peak_nm": 0.599091,
+        "jnt_stiffness_nm_per_rad": 0.035101,
+        "qpos_spring_rad": 0.616319
+      }
+    },
+    "right_middle_DIP_joint": {
+      "delay_ms": 14.369,
+      "current_obs_lead_ms": 1.407,
+      "tau_elec_s": 0.00807,
+      "i_bias_a": -0.00257,
+      "c_p_a_per_unit_rad": 1.6111,
+      "c_d_a_per_unit_rads": 0.70436,
+      "vel_mult": 1.0,
+      "i_max_pos_a": 0.5,
+      "i_max_neg_a": 0.5,
+      "i_cont_ratio": 0.7908,
+      "tau_i2t_s": 0.65,
+      "k_emf_a_per_rads": 0.00802,
+      "k_t_nm_per_a": 1.070237,
+      "armature": 0.0032975,
+      "link_a1": -0.0698,
+      "link_a2": 0.14018,
+      "k_elast_nm_per_rad": 0.043564,
+      "q_rest_rad": -0.15299,
+      "k_elast_quad_nm_per_rad2": 0.007752,
+      "q_knee_rad": 0.67132,
+      "b_mech_nm_s_per_rad": 0.005041,
+      "tau_c_pos_nm": 0.001659,
+      "tau_c_neg_nm": 0.078777,
+      "tau_stribeck_nm": 0.010973,
+      "v_stribeck_rads": 0.25,
+      "v_smooth_rads": 0.06,
+      "mu_load": 0.053598,
+      "backlash_rad": 0.001536,
+      "k_hyst_nm_per_rad": 0.098595,
+      "q_lo_rad": -0.349066,
+      "q_hi_rad": 1.570796,
+      "nom_kp_sdk": 2.0,
+      "nom_kd_sdk": 0.2,
+      "res_cap_nm": 0.045,
+      "res_weights": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "equivalent_si_mjcf": {
+        "stiffness_nm_per_rad": 3.448518,
+        "damping_nms_per_rad": 0.155808,
+        "armature_kgm2": 0.0032975,
+        "frictionloss_nm": 0.000829,
+        "effort_limit_cont_nm": 0.403857,
+        "effort_limit_peak_nm": 0.510691,
+        "jnt_stiffness_nm_per_rad": 0.043564,
+        "qpos_spring_rad": -0.152994
+      }
+    },
+    "right_thumb_CMP_joint": {
+      "delay_ms": 13.271,
+      "current_obs_lead_ms": 0.0,
+      "tau_elec_s": 0.00732,
+      "i_bias_a": 0.04049,
+      "c_p_a_per_unit_rad": 1.54259,
+      "c_d_a_per_unit_rads": 0.61912,
+      "vel_mult": 1.0,
+      "i_max_pos_a": 0.55,
+      "i_max_neg_a": 0.55,
+      "i_cont_ratio": 0.62158,
+      "tau_i2t_s": 0.65,
+      "k_emf_a_per_rads": 0.04536,
+      "k_t_nm_per_a": 1.140175,
+      "armature": 0.0042075,
+      "link_a1": 0.0,
+      "link_a2": 0.0,
+      "k_elast_nm_per_rad": 0.092444,
+      "q_rest_rad": 0.81627,
+      "k_elast_quad_nm_per_rad2": 0.008232,
+      "q_knee_rad": 0.9,
+      "b_mech_nm_s_per_rad": 0.011659,
+      "tau_c_pos_nm": 0.04715,
+      "tau_c_neg_nm": 0.04715,
+      "tau_stribeck_nm": 5e-06,
+      "v_stribeck_rads": 0.25,
+      "v_smooth_rads": 0.06,
+      "mu_load": 0.037412,
+      "backlash_rad": 0.018253,
+      "k_hyst_nm_per_rad": 0.179475,
+      "q_lo_rad": 0.0,
+      "q_hi_rad": 1.919862,
+      "nom_kp_sdk": 2.0,
+      "nom_kd_sdk": 0.2,
+      "res_cap_nm": 0.045,
+      "res_weights": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "equivalent_si_mjcf": {
+        "stiffness_nm_per_rad": 3.517636,
+        "damping_nms_per_rad": 0.15284,
+        "armature_kgm2": 0.0042075,
+        "frictionloss_nm": 0.023575,
+        "effort_limit_cont_nm": 0.389791,
+        "effort_limit_peak_nm": 0.627097,
+        "jnt_stiffness_nm_per_rad": 0.092444,
+        "qpos_spring_rad": 0.816271
+      }
+    },
+    "right_thumb_CMR_joint": {
+      "delay_ms": 13.271,
+      "current_obs_lead_ms": 0.0,
+      "tau_elec_s": 0.00732,
+      "i_bias_a": 0.02805,
+      "c_p_a_per_unit_rad": 1.54259,
+      "c_d_a_per_unit_rads": 0.61912,
+      "vel_mult": 1.0,
+      "i_max_pos_a": 0.55,
+      "i_max_neg_a": 0.55,
+      "i_cont_ratio": 0.62158,
+      "tau_i2t_s": 0.65,
+      "k_emf_a_per_rads": 0.04536,
+      "k_t_nm_per_a": 1.140175,
+      "armature": 0.0042075,
+      "link_a1": 0.0,
+      "link_a2": 0.0,
+      "k_elast_nm_per_rad": 0.103045,
+      "q_rest_rad": 0.12893,
+      "k_elast_quad_nm_per_rad2": 0.004103,
+      "q_knee_rad": 0.9,
+      "b_mech_nm_s_per_rad": 0.011659,
+      "tau_c_pos_nm": 0.107769,
+      "tau_c_neg_nm": 0.107769,
+      "tau_stribeck_nm": 5e-06,
+      "v_stribeck_rads": 0.25,
+      "v_smooth_rads": 0.06,
+      "mu_load": 0.037412,
+      "backlash_rad": 0.018253,
+      "k_hyst_nm_per_rad": 0.179475,
+      "q_lo_rad": 0.0,
+      "q_hi_rad": 1.832596,
+      "nom_kp_sdk": 2.0,
+      "nom_kd_sdk": 0.2,
+      "res_cap_nm": 0.045,
+      "res_weights": [
+        0.008525,
+        -0.041268,
+        0.011473,
+        0.003594,
+        0.02271,
+        -0.0,
+        -0.031324,
+        0.021547
+      ],
+      "equivalent_si_mjcf": {
+        "stiffness_nm_per_rad": 3.517636,
+        "damping_nms_per_rad": 0.15284,
+        "armature_kgm2": 0.0042075,
+        "frictionloss_nm": 0.053884,
+        "effort_limit_cont_nm": 0.389791,
+        "effort_limit_peak_nm": 0.627097,
+        "jnt_stiffness_nm_per_rad": 0.103045,
+        "qpos_spring_rad": 0.128928
+      }
+    },
+    "right_thumb_MCP_joint": {
+      "delay_ms": 21.914,
+      "current_obs_lead_ms": 8.22,
+      "tau_elec_s": 0.00872,
+      "i_bias_a": -0.00518,
+      "c_p_a_per_unit_rad": 1.41819,
+      "c_d_a_per_unit_rads": 0.6135,
+      "vel_mult": 1.0,
+      "i_max_pos_a": 0.50001,
+      "i_max_neg_a": 0.50813,
+      "i_cont_ratio": 0.62008,
+      "tau_i2t_s": 0.65,
+      "k_emf_a_per_rads": 0.00268,
+      "k_t_nm_per_a": 1.256515,
+      "armature": 0.0021821,
+      "link_a1": -0.02463,
+      "link_a2": -0.01515,
+      "k_elast_nm_per_rad": 0.073291,
+      "q_rest_rad": 0.39881,
+      "k_elast_quad_nm_per_rad2": 0.000572,
+      "q_knee_rad": 1.0407,
+      "b_mech_nm_s_per_rad": 0.004157,
+      "tau_c_pos_nm": 0.021945,
+      "tau_c_neg_nm": 0.040133,
+      "tau_stribeck_nm": 0.011456,
+      "v_stribeck_rads": 0.25,
+      "v_smooth_rads": 0.06,
+      "mu_load": 0.00247,
+      "backlash_rad": 0.013387,
+      "k_hyst_nm_per_rad": 0.711034,
+      "q_lo_rad": 0.0,
+      "q_hi_rad": 1.308997,
+      "nom_kp_sdk": 2.0,
+      "nom_kd_sdk": 0.2,
+      "res_cap_nm": 0.045,
+      "res_weights": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "equivalent_si_mjcf": {
+        "stiffness_nm_per_rad": 3.563965,
+        "damping_nms_per_rad": 0.158332,
+        "armature_kgm2": 0.0021821,
+        "frictionloss_nm": 0.010972,
+        "effort_limit_cont_nm": 0.394726,
+        "effort_limit_peak_nm": 0.636576,
+        "jnt_stiffness_nm_per_rad": 0.073291,
+        "qpos_spring_rad": 0.398806
+      }
+    },
+    "right_thumb_PIP_joint": {
+      "delay_ms": 15.657,
+      "current_obs_lead_ms": 1.967,
+      "tau_elec_s": 0.00477,
+      "i_bias_a": -0.00049,
+      "c_p_a_per_unit_rad": 1.51485,
+      "c_d_a_per_unit_rads": 0.56307,
+      "vel_mult": 1.0,
+      "i_max_pos_a": 0.5,
+      "i_max_neg_a": 0.5,
+      "i_cont_ratio": 0.69895,
+      "tau_i2t_s": 0.65,
+      "k_emf_a_per_rads": 0.01022,
+      "k_t_nm_per_a": 1.068332,
+      "armature": 0.0033846,
+      "link_a1": 0.01493,
+      "link_a2": 0.00033,
+      "k_elast_nm_per_rad": 0.063,
+      "q_rest_rad": 0.00513,
+      "k_elast_quad_nm_per_rad2": 0.002051,
+      "q_knee_rad": 0.62745,
+      "b_mech_nm_s_per_rad": 0.01088,
+      "tau_c_pos_nm": 0.037906,
+      "tau_c_neg_nm": 0.094345,
+      "tau_stribeck_nm": 0.014095,
+      "v_stribeck_rads": 0.25,
+      "v_smooth_rads": 0.06,
+      "mu_load": 0.012536,
+      "backlash_rad": 0.01278,
+      "k_hyst_nm_per_rad": 0.206365,
+      "q_lo_rad": -0.174533,
+      "q_hi_rad": 1.570796,
+      "nom_kp_sdk": 2.0,
+      "nom_kd_sdk": 0.2,
+      "res_cap_nm": 0.045,
+      "res_weights": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "equivalent_si_mjcf": {
+        "stiffness_nm_per_rad": 3.236727,
+        "damping_nms_per_rad": 0.13119,
+        "armature_kgm2": 0.0033846,
+        "frictionloss_nm": 0.018953,
+        "effort_limit_cont_nm": 0.373315,
+        "effort_limit_peak_nm": 0.534108,
+        "jnt_stiffness_nm_per_rad": 0.063,
+        "qpos_spring_rad": 0.00513
+      }
+    },
+    "right_thumb_DIP_joint": {
+      "delay_ms": 12.427,
+      "current_obs_lead_ms": 0.0,
+      "tau_elec_s": 0.00792,
+      "i_bias_a": -0.00122,
+      "c_p_a_per_unit_rad": 1.27354,
+      "c_d_a_per_unit_rads": 0.52048,
+      "vel_mult": 1.0,
+      "i_max_pos_a": 0.5,
+      "i_max_neg_a": 0.50054,
+      "i_cont_ratio": 0.66585,
+      "tau_i2t_s": 0.65,
+      "k_emf_a_per_rads": 0.00899,
+      "k_t_nm_per_a": 1.004114,
+      "armature": 0.0030117,
+      "link_a1": 0.03137,
+      "link_a2": -0.02319,
+      "k_elast_nm_per_rad": 0.042603,
+      "q_rest_rad": 0.85,
+      "k_elast_quad_nm_per_rad2": 0.022975,
+      "q_knee_rad": 0.88837,
+      "b_mech_nm_s_per_rad": 0.009141,
+      "tau_c_pos_nm": 0.050251,
+      "tau_c_neg_nm": 0.016596,
+      "tau_stribeck_nm": 0.004446,
+      "v_stribeck_rads": 0.25,
+      "v_smooth_rads": 0.06,
+      "mu_load": 0.023779,
+      "backlash_rad": 0.002311,
+      "k_hyst_nm_per_rad": 0.040143,
+      "q_lo_rad": -0.349066,
+      "q_hi_rad": 1.570796,
+      "nom_kp_sdk": 2.0,
+      "nom_kd_sdk": 0.2,
+      "res_cap_nm": 0.045,
+      "res_weights": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "equivalent_si_mjcf": {
+        "stiffness_nm_per_rad": 2.557559,
+        "damping_nms_per_rad": 0.113665,
+        "armature_kgm2": 0.0030117,
+        "frictionloss_nm": 0.008298,
+        "effort_limit_cont_nm": 0.33707,
+        "effort_limit_peak_nm": 0.506228,
+        "jnt_stiffness_nm_per_rad": 0.042603,
+        "qpos_spring_rad": 0.85
+      }
+    },
+    "right_index_MPR_joint": {
+      "delay_ms": 18.53,
+      "current_obs_lead_ms": 0.0,
+      "tau_elec_s": 0.0004,
+      "i_bias_a": 0.00437,
+      "c_p_a_per_unit_rad": 1.02529,
+      "c_d_a_per_unit_rads": 0.54562,
+      "vel_mult": 1.0,
+      "i_max_pos_a": 0.64288,
+      "i_max_neg_a": 0.5587,
+      "i_cont_ratio": 0.68747,
+      "tau_i2t_s": 0.65,
+      "k_emf_a_per_rads": 9e-05,
+      "k_t_nm_per_a": 1.10062,
+      "armature": 0.0012981,
+      "link_a1": 0.01695,
+      "link_a2": -0.11841,
+      "k_elast_nm_per_rad": 0.004238,
+      "q_rest_rad": 0.23108,
+      "k_elast_quad_nm_per_rad2": 0.0,
+      "q_knee_rad": 0.49034,
+      "b_mech_nm_s_per_rad": 0.001489,
+      "tau_c_pos_nm": 0.000504,
+      "tau_c_neg_nm": 0.001817,
+      "tau_stribeck_nm": 0.005591,
+      "v_stribeck_rads": 0.25,
+      "v_smooth_rads": 0.06,
+      "mu_load": 0.0,
+      "backlash_rad": 0.016004,
+      "k_hyst_nm_per_rad": 0.126493,
+      "q_lo_rad": -0.174533,
+      "q_hi_rad": 0.523599,
+      "nom_kp_sdk": 2.0,
+      "nom_kd_sdk": 0.2,
+      "res_cap_nm": 0.045,
+      "res_weights": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "equivalent_si_mjcf": {
+        "stiffness_nm_per_rad": 2.256903,
+        "damping_nms_per_rad": 0.121592,
+        "armature_kgm2": 0.0012981,
+        "frictionloss_nm": 0.000252,
+        "effort_limit_cont_nm": 0.472887,
+        "effort_limit_peak_nm": 0.687864,
+        "jnt_stiffness_nm_per_rad": 0.004238,
+        "qpos_spring_rad": 0.231077
+      }
+    },
+    "right_index_MCP_joint": {
+      "delay_ms": 16.447,
+      "current_obs_lead_ms": 0.0,
+      "tau_elec_s": 0.00547,
+      "i_bias_a": 0.01749,
+      "c_p_a_per_unit_rad": 1.30633,
+      "c_d_a_per_unit_rads": 0.50994,
+      "vel_mult": 1.0,
+      "i_max_pos_a": 0.50679,
+      "i_max_neg_a": 0.50335,
+      "i_cont_ratio": 0.7211,
+      "tau_i2t_s": 0.65,
+      "k_emf_a_per_rads": 0.00771,
+      "k_t_nm_per_a": 1.279136,
+      "armature": 0.0039959,
+      "link_a1": -0.10314,
+      "link_a2": -0.05305,
+      "k_elast_nm_per_rad": 0.044202,
+      "q_rest_rad": 0.30578,
+      "k_elast_quad_nm_per_rad2": 0.03862,
+      "q_knee_rad": 0.50173,
+      "b_mech_nm_s_per_rad": 0.002502,
+      "tau_c_pos_nm": 0.024225,
+      "tau_c_neg_nm": 0.067236,
+      "tau_stribeck_nm": 0.013089,
+      "v_stribeck_rads": 0.25,
+      "v_smooth_rads": 0.06,
+      "mu_load": 0.013471,
+      "backlash_rad": 0.006924,
+      "k_hyst_nm_per_rad": 0.247533,
+      "q_lo_rad": -0.087266,
+      "q_hi_rad": 1.570796,
+      "nom_kp_sdk": 2.0,
+      "nom_kd_sdk": 0.2,
+      "res_cap_nm": 0.045,
+      "res_weights": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "equivalent_si_mjcf": {
+        "stiffness_nm_per_rad": 3.341938,
+        "damping_nms_per_rad": 0.132959,
+        "armature_kgm2": 0.0039959,
+        "frictionloss_nm": 0.012112,
+        "effort_limit_cont_nm": 0.474183,
+        "effort_limit_peak_nm": 0.657578,
+        "jnt_stiffness_nm_per_rad": 0.044202,
+        "qpos_spring_rad": 0.305776
+      }
+    },
+    "right_index_PIP_joint": {
+      "delay_ms": 17.653,
+      "current_obs_lead_ms": 0.0,
+      "tau_elec_s": 0.00435,
+      "i_bias_a": -0.00055,
+      "c_p_a_per_unit_rad": 0.96761,
+      "c_d_a_per_unit_rads": 0.34446,
+      "vel_mult": 1.0,
+      "i_max_pos_a": 0.5,
+      "i_max_neg_a": 0.5007,
+      "i_cont_ratio": 0.70766,
+      "tau_i2t_s": 0.65,
+      "k_emf_a_per_rads": 0.00199,
+      "k_t_nm_per_a": 1.017645,
+      "armature": 0.0022726,
+      "link_a1": 0.01233,
+      "link_a2": 0.01053,
+      "k_elast_nm_per_rad": 0.027059,
+      "q_rest_rad": 0.84998,
+      "k_elast_quad_nm_per_rad2": 0.01002,
+      "q_knee_rad": 0.85,
+      "b_mech_nm_s_per_rad": 0.007871,
+      "tau_c_pos_nm": 0.054075,
+      "tau_c_neg_nm": 0.03412,
+      "tau_stribeck_nm": 0.002,
+      "v_stribeck_rads": 0.25,
+      "v_smooth_rads": 0.06,
+      "mu_load": 0.001267,
+      "backlash_rad": 0.005,
+      "k_hyst_nm_per_rad": 0.15,
+      "q_lo_rad": -0.174533,
+      "q_hi_rad": 1.570796,
+      "nom_kp_sdk": 2.0,
+      "nom_kd_sdk": 0.2,
+      "res_cap_nm": 0.045,
+      "res_weights": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "equivalent_si_mjcf": {
+        "stiffness_nm_per_rad": 1.96937,
+        "damping_nms_per_rad": 0.077979,
+        "armature_kgm2": 0.0022726,
+        "frictionloss_nm": 0.01706,
+        "effort_limit_cont_nm": 0.359064,
+        "effort_limit_peak_nm": 0.507394,
+        "jnt_stiffness_nm_per_rad": 0.027059,
+        "qpos_spring_rad": 0.849979
+      }
+    },
+    "right_index_DIP_joint": {
+      "delay_ms": 24.959,
+      "current_obs_lead_ms": 5.97,
+      "tau_elec_s": 0.00504,
+      "i_bias_a": 0.00199,
+      "c_p_a_per_unit_rad": 1.09927,
+      "c_d_a_per_unit_rads": 0.40276,
+      "vel_mult": 1.0,
+      "i_max_pos_a": 0.5,
+      "i_max_neg_a": 0.5,
+      "i_cont_ratio": 0.7245,
+      "tau_i2t_s": 0.65,
+      "k_emf_a_per_rads": 0.00808,
+      "k_t_nm_per_a": 1.02106,
+      "armature": 0.0020617,
+      "link_a1": -0.13294,
+      "link_a2": 0.07284,
+      "k_elast_nm_per_rad": 0.030893,
+      "q_rest_rad": 0.30041,
+      "k_elast_quad_nm_per_rad2": 0.003781,
+      "q_knee_rad": 0.62055,
+      "b_mech_nm_s_per_rad": 0.011862,
+      "tau_c_pos_nm": 0.009703,
+      "tau_c_neg_nm": 0.023459,
+      "tau_stribeck_nm": 0.001298,
+      "v_stribeck_rads": 0.25,
+      "v_smooth_rads": 0.06,
+      "mu_load": 0.049873,
+      "backlash_rad": 0.003618,
+      "k_hyst_nm_per_rad": 0.829964,
+      "q_lo_rad": -0.349066,
+      "q_hi_rad": 1.570796,
+      "nom_kp_sdk": 2.0,
+      "nom_kd_sdk": 0.2,
+      "res_cap_nm": 0.045,
+      "res_weights": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "equivalent_si_mjcf": {
+        "stiffness_nm_per_rad": 2.244834,
+        "damping_nms_per_rad": 0.094111,
+        "armature_kgm2": 0.0020617,
+        "frictionloss_nm": 0.004852,
+        "effort_limit_cont_nm": 0.361007,
+        "effort_limit_peak_nm": 0.498286,
+        "jnt_stiffness_nm_per_rad": 0.030893,
+        "qpos_spring_rad": 0.300411
+      }
+    },
+    "right_ring_MPR_joint": {
+      "delay_ms": 22.01,
+      "current_obs_lead_ms": 7.193,
+      "tau_elec_s": 0.0004,
+      "i_bias_a": 0.00115,
+      "c_p_a_per_unit_rad": 1.06926,
+      "c_d_a_per_unit_rads": 0.49619,
+      "vel_mult": 1.0,
+      "i_max_pos_a": 0.54566,
+      "i_max_neg_a": 0.5243,
+      "i_cont_ratio": 0.68008,
+      "tau_i2t_s": 0.65,
+      "k_emf_a_per_rads": 0.0025,
+      "k_t_nm_per_a": 1.091286,
+      "armature": 0.0009944,
+      "link_a1": -0.14727,
+      "link_a2": -0.08985,
+      "k_elast_nm_per_rad": 0.012793,
+      "q_rest_rad": 0.01406,
+      "k_elast_quad_nm_per_rad2": 0.0,
+      "q_knee_rad": 1.02127,
+      "b_mech_nm_s_per_rad": 0.005508,
+      "tau_c_pos_nm": 0.000579,
+      "tau_c_neg_nm": 0.000633,
+      "tau_stribeck_nm": 0.003184,
+      "v_stribeck_rads": 0.25,
+      "v_smooth_rads": 0.06,
+      "mu_load": 0.0,
+      "backlash_rad": 0.004334,
+      "k_hyst_nm_per_rad": 0.327066,
+      "q_lo_rad": -0.436332,
+      "q_hi_rad": 0.349066,
+      "nom_kp_sdk": 2.0,
+      "nom_kd_sdk": 0.2,
+      "res_cap_nm": 0.045,
+      "res_weights": [
+        -0.002533,
+        -0.014511,
+        -0.000462,
+        -0.000486,
+        0.002015,
+        0.029566,
+        -0.005137,
+        -0.001198
+      ],
+      "equivalent_si_mjcf": {
+        "stiffness_nm_per_rad": 2.333741,
+        "damping_nms_per_rad": 0.113806,
+        "armature_kgm2": 0.0009944,
+        "frictionloss_nm": 0.000289,
+        "effort_limit_cont_nm": 0.409112,
+        "effort_limit_peak_nm": 0.601567,
+        "jnt_stiffness_nm_per_rad": 0.012793,
+        "qpos_spring_rad": 0.014063
+      }
+    },
+    "right_ring_MCP_joint": {
+      "delay_ms": 17.309,
+      "current_obs_lead_ms": 2.199,
+      "tau_elec_s": 0.00969,
+      "i_bias_a": 0.02485,
+      "c_p_a_per_unit_rad": 1.16094,
+      "c_d_a_per_unit_rads": 0.4856,
+      "vel_mult": 1.0,
+      "i_max_pos_a": 0.5,
+      "i_max_neg_a": 0.5,
+      "i_cont_ratio": 0.6202,
+      "tau_i2t_s": 0.65,
+      "k_emf_a_per_rads": 0.0081,
+      "k_t_nm_per_a": 1.309559,
+      "armature": 0.0034154,
+      "link_a1": 0.05424,
+      "link_a2": 0.03379,
+      "k_elast_nm_per_rad": 0.050103,
+      "q_rest_rad": 0.48225,
+      "k_elast_quad_nm_per_rad2": 0.057791,
+      "q_knee_rad": 0.85022,
+      "b_mech_nm_s_per_rad": 0.01064,
+      "tau_c_pos_nm": 0.013471,
+      "tau_c_neg_nm": 0.031028,
+      "tau_stribeck_nm": 0.017521,
+      "v_stribeck_rads": 0.25,
+      "v_smooth_rads": 0.06,
+      "mu_load": 0.038041,
+      "backlash_rad": 0.023183,
+      "k_hyst_nm_per_rad": 0.005854,
+      "q_lo_rad": -0.087266,
+      "q_hi_rad": 1.570796,
+      "nom_kp_sdk": 2.0,
+      "nom_kd_sdk": 0.2,
+      "res_cap_nm": 0.045,
+      "res_weights": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "equivalent_si_mjcf": {
+        "stiffness_nm_per_rad": 3.040649,
+        "damping_nms_per_rad": 0.137823,
+        "armature_kgm2": 0.0034154,
+        "frictionloss_nm": 0.006735,
+        "effort_limit_cont_nm": 0.401546,
+        "effort_limit_peak_nm": 0.647446,
+        "jnt_stiffness_nm_per_rad": 0.050103,
+        "qpos_spring_rad": 0.482246
+      }
+    },
+    "right_ring_PIP_joint": {
+      "delay_ms": 14.581,
+      "current_obs_lead_ms": 0.286,
+      "tau_elec_s": 0.00762,
+      "i_bias_a": 0.00169,
+      "c_p_a_per_unit_rad": 0.88215,
+      "c_d_a_per_unit_rads": 0.33511,
+      "vel_mult": 1.0,
+      "i_max_pos_a": 0.50001,
+      "i_max_neg_a": 0.5,
+      "i_cont_ratio": 0.62018,
+      "tau_i2t_s": 0.65,
+      "k_emf_a_per_rads": 0.00286,
+      "k_t_nm_per_a": 1.072058,
+      "armature": 0.0025007,
+      "link_a1": -0.01509,
+      "link_a2": 0.01981,
+      "k_elast_nm_per_rad": 0.026424,
+      "q_rest_rad": 0.42351,
+      "k_elast_quad_nm_per_rad2": 0.046538,
+      "q_knee_rad": 0.85,
+      "b_mech_nm_s_per_rad": 0.007938,
+      "tau_c_pos_nm": 0.036764,
+      "tau_c_neg_nm": 0.047123,
+      "tau_stribeck_nm": 0.002,
+      "v_stribeck_rads": 0.25,
+      "v_smooth_rads": 0.06,
+      "mu_load": 0.004168,
+      "backlash_rad": 0.005,
+      "k_hyst_nm_per_rad": 0.15,
+      "q_lo_rad": -0.174533,
+      "q_hi_rad": 1.570796,
+      "nom_kp_sdk": 2.0,
+      "nom_kd_sdk": 0.2,
+      "res_cap_nm": 0.045,
+      "res_weights": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "equivalent_si_mjcf": {
+        "stiffness_nm_per_rad": 1.891422,
+        "damping_nms_per_rad": 0.079789,
+        "armature_kgm2": 0.0025007,
+        "frictionloss_nm": 0.018382,
+        "effort_limit_cont_nm": 0.33025,
+        "effort_limit_peak_nm": 0.532504,
+        "jnt_stiffness_nm_per_rad": 0.026424,
+        "qpos_spring_rad": 0.423509
+      }
+    },
+    "right_ring_DIP_joint": {
+      "delay_ms": 15.395,
+      "current_obs_lead_ms": 2.544,
+      "tau_elec_s": 0.00749,
+      "i_bias_a": -0.0014,
+      "c_p_a_per_unit_rad": 1.10614,
+      "c_d_a_per_unit_rads": 0.41403,
+      "vel_mult": 1.0,
+      "i_max_pos_a": 0.50001,
+      "i_max_neg_a": 0.50015,
+      "i_cont_ratio": 0.7765,
+      "tau_i2t_s": 0.65,
+      "k_emf_a_per_rads": 0.00791,
+      "k_t_nm_per_a": 1.08996,
+      "armature": 0.002885,
+      "link_a1": 0.04321,
+      "link_a2": -0.08208,
+      "k_elast_nm_per_rad": 0.035362,
+      "q_rest_rad": 0.27412,
+      "k_elast_quad_nm_per_rad2": 0.013991,
+      "q_knee_rad": 0.61427,
+      "b_mech_nm_s_per_rad": 0.01172,
+      "tau_c_pos_nm": 0.010911,
+      "tau_c_neg_nm": 0.03086,
+      "tau_stribeck_nm": 0.004286,
+      "v_stribeck_rads": 0.25,
+      "v_smooth_rads": 0.06,
+      "mu_load": 0.038828,
+      "backlash_rad": 0.009038,
+      "k_hyst_nm_per_rad": 0.040959,
+      "q_lo_rad": -0.349066,
+      "q_hi_rad": 1.570796,
+      "nom_kp_sdk": 2.0,
+      "nom_kd_sdk": 0.2,
+      "res_cap_nm": 0.045,
+      "res_weights": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "equivalent_si_mjcf": {
+        "stiffness_nm_per_rad": 2.411304,
+        "damping_nms_per_rad": 0.101975,
+        "armature_kgm2": 0.002885,
+        "frictionloss_nm": 0.005456,
+        "effort_limit_cont_nm": 0.434986,
+        "effort_limit_peak_nm": 0.560187,
+        "jnt_stiffness_nm_per_rad": 0.035362,
+        "qpos_spring_rad": 0.274115
+      }
+    },
+    "right_little_MPR_joint": {
+      "delay_ms": 27.222,
+      "current_obs_lead_ms": 6.222,
+      "tau_elec_s": 0.0004,
+      "i_bias_a": 0.00051,
+      "c_p_a_per_unit_rad": 0.9257,
+      "c_d_a_per_unit_rads": 0.39737,
+      "vel_mult": 1.0,
+      "i_max_pos_a": 0.63949,
+      "i_max_neg_a": 0.6038,
+      "i_cont_ratio": 0.69821,
+      "tau_i2t_s": 0.65,
+      "k_emf_a_per_rads": 0.00294,
+      "k_t_nm_per_a": 1.108547,
+      "armature": 0.000757,
+      "link_a1": -0.14995,
+      "link_a2": 0.00649,
+      "k_elast_nm_per_rad": 0.006355,
+      "q_rest_rad": -0.34352,
+      "k_elast_quad_nm_per_rad2": 0.0,
+      "q_knee_rad": 0.6772,
+      "b_mech_nm_s_per_rad": 0.006892,
+      "tau_c_pos_nm": 0.000503,
+      "tau_c_neg_nm": 0.005024,
+      "tau_stribeck_nm": 0.000528,
+      "v_stribeck_rads": 0.25,
+      "v_smooth_rads": 0.06,
+      "mu_load": 0.0,
+      "backlash_rad": 0.012972,
+      "k_hyst_nm_per_rad": 0.192243,
+      "q_lo_rad": -0.523599,
+      "q_hi_rad": 0.174533,
+      "nom_kp_sdk": 2.0,
+      "nom_kd_sdk": 0.2,
+      "res_cap_nm": 0.045,
+      "res_weights": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "equivalent_si_mjcf": {
+        "stiffness_nm_per_rad": 2.052372,
+        "damping_nms_per_rad": 0.094992,
+        "armature_kgm2": 0.000757,
+        "frictionloss_nm": 0.000252,
+        "effort_limit_cont_nm": 0.480116,
+        "effort_limit_peak_nm": 0.687635,
+        "jnt_stiffness_nm_per_rad": 0.006355,
+        "qpos_spring_rad": -0.343524
+      }
+    },
+    "right_little_MCP_joint": {
+      "delay_ms": 25.372,
+      "current_obs_lead_ms": 6.525,
+      "tau_elec_s": 0.00548,
+      "i_bias_a": 0.02205,
+      "c_p_a_per_unit_rad": 1.13247,
+      "c_d_a_per_unit_rads": 0.44076,
+      "vel_mult": 1.0,
+      "i_max_pos_a": 0.5,
+      "i_max_neg_a": 0.5,
+      "i_cont_ratio": 0.62034,
+      "tau_i2t_s": 0.65,
+      "k_emf_a_per_rads": 0.00842,
+      "k_t_nm_per_a": 1.206984,
+      "armature": 0.0029034,
+      "link_a1": -0.11777,
+      "link_a2": -0.00062,
+      "k_elast_nm_per_rad": 0.03916,
+      "q_rest_rad": 0.74907,
+      "k_elast_quad_nm_per_rad2": 0.004428,
+      "q_knee_rad": 1.10624,
+      "b_mech_nm_s_per_rad": 0.010508,
+      "tau_c_pos_nm": 0.030229,
+      "tau_c_neg_nm": 0.011911,
+      "tau_stribeck_nm": 0.000943,
+      "v_stribeck_rads": 0.25,
+      "v_smooth_rads": 0.06,
+      "mu_load": 0.067295,
+      "backlash_rad": 0.003479,
+      "k_hyst_nm_per_rad": 0.062492,
+      "q_lo_rad": -0.087266,
+      "q_hi_rad": 1.570796,
+      "nom_kp_sdk": 2.0,
+      "nom_kd_sdk": 0.2,
+      "res_cap_nm": 0.045,
+      "res_weights": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "equivalent_si_mjcf": {
+        "stiffness_nm_per_rad": 2.733756,
+        "damping_nms_per_rad": 0.116906,
+        "armature_kgm2": 0.0029034,
+        "frictionloss_nm": 0.005956,
+        "effort_limit_cont_nm": 0.374451,
+        "effort_limit_peak_nm": 0.603617,
+        "jnt_stiffness_nm_per_rad": 0.03916,
+        "qpos_spring_rad": 0.749067
+      }
+    },
+    "right_little_PIP_joint": {
+      "delay_ms": 21.324,
+      "current_obs_lead_ms": 2.378,
+      "tau_elec_s": 0.00519,
+      "i_bias_a": 0.00209,
+      "c_p_a_per_unit_rad": 1.40313,
+      "c_d_a_per_unit_rads": 0.52305,
+      "vel_mult": 1.0,
+      "i_max_pos_a": 0.5,
+      "i_max_neg_a": 0.5,
+      "i_cont_ratio": 0.88722,
+      "tau_i2t_s": 0.65,
+      "k_emf_a_per_rads": 0.00451,
+      "k_t_nm_per_a": 1.231112,
+      "armature": 0.0035664,
+      "link_a1": -0.09752,
+      "link_a2": 0.02557,
+      "k_elast_nm_per_rad": 0.042867,
+      "q_rest_rad": 0.125,
+      "k_elast_quad_nm_per_rad2": 0.017733,
+      "q_knee_rad": 0.66842,
+      "b_mech_nm_s_per_rad": 0.004801,
+      "tau_c_pos_nm": 0.032076,
+      "tau_c_neg_nm": 0.053597,
+      "tau_stribeck_nm": 0.006972,
+      "v_stribeck_rads": 0.25,
+      "v_smooth_rads": 0.06,
+      "mu_load": 0.003013,
+      "backlash_rad": 0.006996,
+      "k_hyst_nm_per_rad": 0.297735,
+      "q_lo_rad": -0.174533,
+      "q_hi_rad": 1.570796,
+      "nom_kp_sdk": 2.0,
+      "nom_kd_sdk": 0.2,
+      "res_cap_nm": 0.045,
+      "res_weights": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "equivalent_si_mjcf": {
+        "stiffness_nm_per_rad": 3.45481,
+        "damping_nms_per_rad": 0.133588,
+        "armature_kgm2": 0.0035664,
+        "frictionloss_nm": 0.016038,
+        "effort_limit_cont_nm": 0.541502,
+        "effort_limit_peak_nm": 0.610333,
+        "jnt_stiffness_nm_per_rad": 0.042867,
+        "qpos_spring_rad": 0.125001
+      }
+    },
+    "right_little_DIP_joint": {
+      "delay_ms": 18.315,
+      "current_obs_lead_ms": 0.0,
+      "tau_elec_s": 0.00514,
+      "i_bias_a": -0.00294,
+      "c_p_a_per_unit_rad": 1.5274,
+      "c_d_a_per_unit_rads": 0.59962,
+      "vel_mult": 1.0,
+      "i_max_pos_a": 0.5,
+      "i_max_neg_a": 0.5,
+      "i_cont_ratio": 0.87906,
+      "tau_i2t_s": 0.65,
+      "k_emf_a_per_rads": 0.00845,
+      "k_t_nm_per_a": 1.020264,
+      "armature": 0.0031569,
+      "link_a1": -0.01605,
+      "link_a2": -0.05191,
+      "k_elast_nm_per_rad": 0.066033,
+      "q_rest_rad": 0.39505,
+      "k_elast_quad_nm_per_rad2": 0.005202,
+      "q_knee_rad": 0.78392,
+      "b_mech_nm_s_per_rad": 0.008259,
+      "tau_c_pos_nm": 0.009007,
+      "tau_c_neg_nm": 0.030668,
+      "tau_stribeck_nm": 0.028524,
+      "v_stribeck_rads": 0.25,
+      "v_smooth_rads": 0.06,
+      "mu_load": 0.02969,
+      "backlash_rad": 0.010915,
+      "k_hyst_nm_per_rad": 0.370941,
+      "q_lo_rad": -0.349066,
+      "q_hi_rad": 1.570796,
+      "nom_kp_sdk": 2.0,
+      "nom_kd_sdk": 0.2,
+      "res_cap_nm": 0.045,
+      "res_weights": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "equivalent_si_mjcf": {
+        "stiffness_nm_per_rad": 3.116712,
+        "damping_nms_per_rad": 0.130612,
+        "armature_kgm2": 0.0031569,
+        "frictionloss_nm": 0.004503,
+        "effort_limit_cont_nm": 0.456263,
+        "effort_limit_peak_nm": 0.519038,
+        "jnt_stiffness_nm_per_rad": 0.066033,
+        "qpos_spring_rad": 0.395047
+      }
+    }
+  },
+  "posterior_dr": {
+    "right_little_MPR_joint": {
+      "log_std6": [
+        0.0166,
+        0.02293,
+        0.11439,
+        0.20002,
+        0.01114,
+        0.20002
+      ],
+      "chol_log6": [
+        [
+          0.0166,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.006947,
+          0.021853,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.016178,
+          0.073183,
+          0.086418,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.033947,
+          -0.011039,
+          0.014915,
+          0.196248,
+          0.0,
+          0.0
+        ],
+        [
+          -0.000504,
+          -5.3e-05,
+          0.000529,
+          0.000696,
+          0.01109,
+          0.0
+        ],
+        [
+          -0.018179,
+          0.026879,
+          0.075353,
+          -6.5e-05,
+          -0.001852,
+          0.182416
+        ]
+      ],
+      "delay_jitter_std_ms": 2.2
+    },
+    "right_little_MCP_joint": {
+      "log_std6": [
+        0.01444,
+        0.01441,
+        0.01555,
+        0.18673,
+        0.01126,
+        0.06097
+      ],
+      "chol_log6": [
+        [
+          0.014437,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.005462,
+          0.013334,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.00071,
+          0.00321,
+          0.015201,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.012196,
+          0.000786,
+          -0.008914,
+          0.186117,
+          0.0,
+          0.0
+        ],
+        [
+          -1e-05,
+          -0.000116,
+          0.000671,
+          0.000365,
+          0.011229,
+          0.0
+        ],
+        [
+          -0.009908,
+          -0.010277,
+          0.001307,
+          -0.001632,
+          0.004311,
+          0.059085
+        ]
+      ],
+      "delay_jitter_std_ms": 2.2
+    },
+    "right_little_PIP_joint": {
+      "log_std6": [
+        0.01384,
+        0.01353,
+        0.01234,
+        0.16677,
+        0.01123,
+        0.06654
+      ],
+      "chol_log6": [
+        [
+          0.013838,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.002325,
+          0.013325,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          -0.000515,
+          0.001152,
+          0.012278,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.025674,
+          -0.055466,
+          0.003556,
+          0.155121,
+          0.0,
+          0.0
+        ],
+        [
+          3.4e-05,
+          -0.000143,
+          0.000785,
+          0.000588,
+          0.011183,
+          0.0
+        ],
+        [
+          -0.009746,
+          -0.010273,
+          0.006813,
+          -0.00054,
+          0.000745,
+          0.064646
+        ]
+      ],
+      "delay_jitter_std_ms": 2.2
+    },
+    "right_little_DIP_joint": {
+      "log_std6": [
+        0.01267,
+        0.01382,
+        0.0121,
+        0.20002,
+        0.01123,
+        0.03515
+      ],
+      "chol_log6": [
+        [
+          0.012666,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.002756,
+          0.013538,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.001416,
+          0.002068,
+          0.011839,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.044962,
+          -0.049676,
+          0.002105,
+          0.188458,
+          0.0,
+          0.0
+        ],
+        [
+          0.000557,
+          0.000818,
+          0.000717,
+          -0.000111,
+          0.011163,
+          0.0
+        ],
+        [
+          -0.000344,
+          -0.002553,
+          0.001392,
+          0.003287,
+          -0.001318,
+          0.034852
+        ]
+      ],
+      "delay_jitter_std_ms": 2.2
+    },
+    "right_ring_MPR_joint": {
+      "log_std6": [
+        0.01754,
+        0.02801,
+        0.10571,
+        0.20002,
+        0.01116,
+        0.20002
+      ],
+      "chol_log6": [
+        [
+          0.017538,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.012248,
+          0.025189,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.008377,
+          0.071631,
+          0.077288,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          -0.002273,
+          -0.027161,
+          -0.021771,
+          0.19696,
+          0.0,
+          0.0
+        ],
+        [
+          -0.000536,
+          0.000111,
+          0.000658,
+          -7.5e-05,
+          0.011124,
+          0.0
+        ],
+        [
+          -0.004499,
+          0.012607,
+          0.059487,
+          -0.032757,
+          -0.008676,
+          0.187467
+        ]
+      ],
+      "delay_jitter_std_ms": 2.2
+    },
+    "right_ring_MCP_joint": {
+      "log_std6": [
+        0.01311,
+        0.01311,
+        0.01267,
+        0.17478,
+        0.01149,
+        0.04984
+      ],
+      "chol_log6": [
+        [
+          0.013113,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.003549,
+          0.012624,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.001899,
+          0.001792,
+          0.012395,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.001155,
+          0.012276,
+          -0.014883,
+          0.17371,
+          0.0,
+          0.0
+        ],
+        [
+          0.000145,
+          0.000221,
+          0.001414,
+          -0.00035,
+          0.011393,
+          0.0
+        ],
+        [
+          0.002243,
+          -0.000741,
+          0.003969,
+          0.016617,
+          0.000287,
+          0.046757
+        ]
+      ],
+      "delay_jitter_std_ms": 2.2
+    },
+    "right_ring_PIP_joint": {
+      "log_std6": [
+        0.0162,
+        0.01656,
+        0.01335,
+        0.0977,
+        0.01143,
+        0.05914
+      ],
+      "chol_log6": [
+        [
+          0.016202,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.007477,
+          0.014773,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.002101,
+          0.002949,
+          0.012848,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.009229,
+          -0.027725,
+          0.008114,
+          0.092877,
+          0.0,
+          0.0
+        ],
+        [
+          -0.000254,
+          0.000478,
+          0.000724,
+          -0.00018,
+          0.011395,
+          0.0
+        ],
+        [
+          -0.005534,
+          -0.011638,
+          0.005911,
+          0.00348,
+          0.002188,
+          0.057272
+        ]
+      ],
+      "delay_jitter_std_ms": 2.2
+    },
+    "right_ring_DIP_joint": {
+      "log_std6": [
+        0.01387,
+        0.01462,
+        0.01259,
+        0.20002,
+        0.01155,
+        0.06233
+      ],
+      "chol_log6": [
+        [
+          0.013865,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.004549,
+          0.013895,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.002162,
+          0.002471,
+          0.012152,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          -0.009489,
+          -0.066549,
+          -0.011884,
+          0.188016,
+          0.0,
+          0.0
+        ],
+        [
+          0.000475,
+          0.000663,
+          0.001401,
+          -0.000279,
+          0.011434,
+          0.0
+        ],
+        [
+          -0.006555,
+          -0.010078,
+          0.00863,
+          -0.001125,
+          0.007772,
+          0.060041
+        ]
+      ],
+      "delay_jitter_std_ms": 2.2
+    },
+    "right_middle_MPR_joint": {
+      "log_std6": [
+        0.01743,
+        0.02164,
+        0.06258,
+        0.20002,
+        0.01132,
+        0.20002
+      ],
+      "chol_log6": [
+        [
+          0.017428,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.010308,
+          0.019031,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.004616,
+          0.031227,
+          0.054031,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.059851,
+          -0.023575,
+          0.005014,
+          0.189333,
+          0.0,
+          0.0
+        ],
+        [
+          0.00038,
+          8.3e-05,
+          8.9e-05,
+          0.000843,
+          0.011285,
+          0.0
+        ],
+        [
+          0.000584,
+          -0.006534,
+          0.056943,
+          0.008551,
+          -0.005564,
+          0.191365
+        ]
+      ],
+      "delay_jitter_std_ms": 2.2
+    },
+    "right_middle_MCP_joint": {
+      "log_std6": [
+        0.0125,
+        0.01354,
+        0.0114,
+        0.20002,
+        0.01098,
+        0.07952
+      ],
+      "chol_log6": [
+        [
+          0.012505,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.003412,
+          0.013105,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.00059,
+          0.001241,
+          0.011317,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.023932,
+          -0.000515,
+          -0.009994,
+          0.198336,
+          0.0,
+          0.0
+        ],
+        [
+          0.00023,
+          0.000457,
+          0.000612,
+          -0.000537,
+          0.010936,
+          0.0
+        ],
+        [
+          -0.011073,
+          -0.00688,
+          0.007174,
+          0.009216,
+          -0.00192,
+          0.077548
+        ]
+      ],
+      "delay_jitter_std_ms": 2.2
+    },
+    "right_middle_PIP_joint": {
+      "log_std6": [
+        0.01429,
+        0.01373,
+        0.01191,
+        0.13654,
+        0.01157,
+        0.05627
+      ],
+      "chol_log6": [
+        [
+          0.01429,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.004838,
+          0.012847,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.001442,
+          0.001582,
+          0.011715,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.008741,
+          -0.002679,
+          0.010535,
+          0.135825,
+          0.0,
+          0.0
+        ],
+        [
+          0.000307,
+          9e-05,
+          0.000831,
+          0.000188,
+          0.011531,
+          0.0
+        ],
+        [
+          -0.001648,
+          -0.003645,
+          0.000953,
+          -0.003671,
+          0.001514,
+          0.05598
+        ]
+      ],
+      "delay_jitter_std_ms": 2.2
+    },
+    "right_middle_DIP_joint": {
+      "log_std6": [
+        0.01164,
+        0.01205,
+        0.01164,
+        0.20002,
+        0.0112,
+        0.04772
+      ],
+      "chol_log6": [
+        [
+          0.011637,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.00126,
+          0.011988,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          -0.000263,
+          0.000345,
+          0.011635,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.021116,
+          -0.008615,
+          -0.004169,
+          0.198677,
+          0.0,
+          0.0
+        ],
+        [
+          0.000211,
+          0.000322,
+          0.000746,
+          -0.000643,
+          0.011152,
+          0.0
+        ],
+        [
+          -0.005841,
+          -0.003472,
+          0.004137,
+          -0.004051,
+          -0.002491,
+          0.046812
+        ]
+      ],
+      "delay_jitter_std_ms": 2.2
+    },
+    "right_index_MPR_joint": {
+      "log_std6": [
+        0.01546,
+        0.02438,
+        0.09986,
+        0.20002,
+        0.01123,
+        0.20002
+      ],
+      "chol_log6": [
+        [
+          0.015458,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.005934,
+          0.023647,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.001195,
+          0.073587,
+          0.067502,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          -0.020075,
+          -0.012206,
+          -0.007839,
+          0.198486,
+          0.0,
+          0.0
+        ],
+        [
+          0.000144,
+          0.000311,
+          0.000219,
+          -0.000389,
+          0.011214,
+          0.0
+        ],
+        [
+          -0.005898,
+          0.023658,
+          0.057016,
+          0.0294,
+          -0.009101,
+          0.187663
+        ]
+      ],
+      "delay_jitter_std_ms": 2.2
+    },
+    "right_index_MCP_joint": {
+      "log_std6": [
+        0.01224,
+        0.01283,
+        0.01154,
+        0.10798,
+        0.01128,
+        0.07583
+      ],
+      "chol_log6": [
+        [
+          0.012245,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.002468,
+          0.012588,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          -2e-05,
+          0.000658,
+          0.011521,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.007301,
+          -0.003148,
+          0.000711,
+          0.107689,
+          0.0,
+          0.0
+        ],
+        [
+          0.000105,
+          -0.000156,
+          0.000783,
+          -0.000133,
+          0.011251,
+          0.0
+        ],
+        [
+          -0.00606,
+          -0.000944,
+          0.008751,
+          -0.008417,
+          0.002165,
+          0.074565
+        ]
+      ],
+      "delay_jitter_std_ms": 2.2
+    },
+    "right_index_PIP_joint": {
+      "log_std6": [
+        0.01502,
+        0.01606,
+        0.01317,
+        0.09101,
+        0.01142,
+        0.05674
+      ],
+      "chol_log6": [
+        [
+          0.01502,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.006823,
+          0.014544,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.002321,
+          0.002283,
+          0.012765,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          -0.013524,
+          -0.033656,
+          0.003114,
+          0.083407,
+          0.0,
+          0.0
+        ],
+        [
+          0.000577,
+          0.000378,
+          0.001093,
+          -1.6e-05,
+          0.011348,
+          0.0
+        ],
+        [
+          0.002425,
+          -0.004801,
+          0.008393,
+          -0.000898,
+          0.002549,
+          0.055791
+        ]
+      ],
+      "delay_jitter_std_ms": 2.2
+    },
+    "right_index_DIP_joint": {
+      "log_std6": [
+        0.01484,
+        0.01571,
+        0.01477,
+        0.20002,
+        0.01155,
+        0.05819
+      ],
+      "chol_log6": [
+        [
+          0.014839,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.00611,
+          0.014472,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.003701,
+          0.004082,
+          0.013706,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          -0.006853,
+          -0.06047,
+          0.009542,
+          0.190303,
+          0.0,
+          0.0
+        ],
+        [
+          0.000981,
+          0.000908,
+          0.001102,
+          0.000415,
+          0.011409,
+          0.0
+        ],
+        [
+          0.005209,
+          0.002328,
+          0.000993,
+          -0.014685,
+          0.001388,
+          0.055994
+        ]
+      ],
+      "delay_jitter_std_ms": 2.2
+    },
+    "right_thumb_MCP_joint": {
+      "log_std6": [
+        0.01723,
+        0.02181,
+        0.03461,
+        0.19504,
+        0.01122,
+        0.05949
+      ],
+      "chol_log6": [
+        [
+          0.01723,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.010088,
+          0.019342,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.008266,
+          0.017607,
+          0.028625,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.019074,
+          -0.058122,
+          0.05611,
+          0.176491,
+          0.0,
+          0.0
+        ],
+        [
+          0.000721,
+          5.8e-05,
+          0.000244,
+          -0.000504,
+          0.011182,
+          0.0
+        ],
+        [
+          0.002259,
+          -0.012074,
+          0.01438,
+          0.000683,
+          0.000678,
+          0.056395
+        ]
+      ],
+      "delay_jitter_std_ms": 2.2
+    },
+    "right_thumb_PIP_joint": {
+      "log_std6": [
+        0.01369,
+        0.01302,
+        0.01213,
+        0.1242,
+        0.01119,
+        0.03834
+      ],
+      "chol_log6": [
+        [
+          0.013695,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.00314,
+          0.012635,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.000424,
+          0.00115,
+          0.012065,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.022446,
+          -0.024645,
+          -0.011711,
+          0.119065,
+          0.0,
+          0.0
+        ],
+        [
+          0.000237,
+          -6.3e-05,
+          0.000851,
+          1.8e-05,
+          0.011155,
+          0.0
+        ],
+        [
+          -0.001069,
+          -0.001686,
+          0.005833,
+          0.000838,
+          0.003548,
+          0.037668
+        ]
+      ],
+      "delay_jitter_std_ms": 2.2
+    },
+    "right_thumb_DIP_joint": {
+      "log_std6": [
+        0.01209,
+        0.01192,
+        0.01128,
+        0.19506,
+        0.01142,
+        0.03752
+      ],
+      "chol_log6": [
+        [
+          0.012085,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.001543,
+          0.011816,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          3e-05,
+          0.000449,
+          0.011276,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.012536,
+          -0.031355,
+          -0.002739,
+          0.192099,
+          0.0,
+          0.0
+        ],
+        [
+          1.6e-05,
+          0.000218,
+          0.000349,
+          -0.000191,
+          0.011415,
+          0.0
+        ],
+        [
+          -0.004886,
+          -0.006707,
+          -0.000799,
+          -0.000327,
+          -0.003209,
+          0.036441
+        ]
+      ],
+      "delay_jitter_std_ms": 2.2
+    },
+    "right_thumb_CMP_joint": {
+      "log_std6": [
+        0.01163,
+        0.01442,
+        0.01229,
+        0.04814,
+        0.01068,
+        0.04037
+      ],
+      "chol_log6": [
+        [
+          0.011626,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.002958,
+          0.014118,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.000732,
+          0.002076,
+          0.012091,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.005177,
+          -0.000705,
+          -0.003117,
+          0.047751,
+          0.0,
+          0.0
+        ],
+        [
+          0.000415,
+          0.000358,
+          0.000102,
+          0.000285,
+          0.010661,
+          0.0
+        ],
+        [
+          -0.000424,
+          0.000558,
+          0.001812,
+          0.005292,
+          0.000302,
+          0.039972
+        ]
+      ],
+      "delay_jitter_std_ms": 2.2
+    },
+    "right_thumb_CMR_joint": {
+      "log_std6": [
+        0.01163,
+        0.01442,
+        0.01229,
+        0.03034,
+        0.01068,
+        0.03324
+      ],
+      "chol_log6": [
+        [
+          0.011626,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.002958,
+          0.014118,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.000732,
+          0.002076,
+          0.012091,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.001475,
+          -0.002144,
+          0.001239,
+          0.0302,
+          0.0,
+          0.0
+        ],
+        [
+          0.000415,
+          0.000358,
+          0.000102,
+          -7e-05,
+          0.010665,
+          0.0
+        ],
+        [
+          0.003017,
+          -0.000526,
+          0.003798,
+          0.010098,
+          5e-06,
+          0.031295
+        ]
+      ],
+      "delay_jitter_std_ms": 2.2
+    }
+  },
+  "fit_stats": {
+    "total_fit_s": 192.6,
+    "stage_a_s": 3.3,
+    "stage_b1_s": 0.5,
+    "stage_b2a_cma_s": 118.1,
+    "stage_b2b_gn_s": 61.9,
+    "stage_c_s": 8.4,
+    "residual_accepted": 2
+  },
+  "benchmark_scoreboard_2ms": {
+    "unseen_holdout_5finger": {
+      "rmse_deg": 1.025,
+      "p95_deg": 2.089,
+      "max_deg": 4.642,
+      "dq_rmse_dps": 76.53,
+      "current_rmse_ma": 110.3,
+      "current_r2": 0.3513
+    },
+    "unseen_ood_fast_steps": {
+      "rmse_deg": 0.918,
+      "p95_deg": 1.33,
+      "max_deg": 15.921,
+      "dq_rmse_dps": 57.43,
+      "current_rmse_ma": 110.7,
+      "current_r2": 0.3058
+    },
+    "unseen_ood_damped_gain": {
+      "rmse_deg": 1.375,
+      "p95_deg": 3.013,
+      "max_deg": 7.682,
+      "dq_rmse_dps": 71.02,
+      "current_rmse_ma": 113.1,
+      "current_r2": 0.2301
+    },
+    "unseen_ood_backlash": {
+      "rmse_deg": 0.571,
+      "p95_deg": 1.185,
+      "max_deg": 4.186,
+      "dq_rmse_dps": 50.65,
+      "current_rmse_ma": 96.0,
+      "current_r2": 0.2723
+    },
+    "fit_multigain": {
+      "rmse_deg": 1.326,
+      "p95_deg": 3.011,
+      "max_deg": 8.578,
+      "dq_rmse_dps": 68.31,
+      "current_rmse_ma": 109.7,
+      "current_r2": 0.3363
+    }
+  },
+  "benchmark_scoreboard_12p5ms": {
+    "unseen_holdout_5finger": {
+      "rmse_deg": 1.143,
+      "p95_deg": 2.421,
+      "max_deg": 5.121,
+      "dq_rmse_dps": 77.35,
+      "current_rmse_ma": 115.3,
+      "current_r2": 0.2919
+    },
+    "unseen_ood_fast_steps": {
+      "rmse_deg": 1.048,
+      "p95_deg": 1.721,
+      "max_deg": 16.625,
+      "dq_rmse_dps": 61.21,
+      "current_rmse_ma": 102.8,
+      "current_r2": 0.402
+    },
+    "unseen_ood_damped_gain": {
+      "rmse_deg": 1.532,
+      "p95_deg": 3.406,
+      "max_deg": 7.213,
+      "dq_rmse_dps": 71.63,
+      "current_rmse_ma": 116.5,
+      "current_r2": 0.1845
+    },
+    "unseen_ood_backlash": {
+      "rmse_deg": 0.611,
+      "p95_deg": 1.286,
+      "max_deg": 5.059,
+      "dq_rmse_dps": 50.85,
+      "current_rmse_ma": 99.5,
+      "current_r2": 0.2181
+    },
+    "fit_multigain": {
+      "rmse_deg": 1.429,
+      "p95_deg": 3.308,
+      "max_deg": 9.014,
+      "dq_rmse_dps": 69.47,
+      "current_rmse_ma": 110.0,
+      "current_r2": 0.3328
+    }
+  }
+}

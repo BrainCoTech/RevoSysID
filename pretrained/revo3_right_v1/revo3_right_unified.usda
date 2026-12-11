@@ -1,0 +1,311 @@
+#usda 1.0
+(
+    defaultPrim = "revo3_single"
+    doc = "REVO3-Unified-SysID identified OpenUSD overlay (true SI N*m, PhysX / Isaac Lab / Newton)."
+    metersPerUnit = 1
+    subLayers = [
+        @../../assets/revo3_right/revo3_right.usd@
+    ]
+    upAxis = "Z"
+)
+
+over "revo3_single"
+{
+    over "joints"
+    {
+        over "right_little_MPR_joint" (
+            prepend apiSchemas = ["PhysxJointAPI"]
+        )
+        {
+            float physics:lowerLimit = -30.0
+            float physics:upperLimit = 10.0
+            float physxJoint:armature = 0.000757
+            float physxJoint:jointFriction = 0.002764
+            float drive:angular:physics:stiffness = 2.052372
+            float drive:angular:physics:damping = 0.094992
+            float drive:angular:physics:maxForce = 0.687635
+            custom float revo3:passiveSpringStiffnessNmPerRad = 0.006355
+            custom float revo3:passiveSpringRefRad = -0.34352
+        }
+        over "right_little_MCP_joint" (
+            prepend apiSchemas = ["PhysxJointAPI"]
+        )
+        {
+            float physics:lowerLimit = -5.0
+            float physics:upperLimit = 90.0
+            float physxJoint:armature = 0.0029034
+            float physxJoint:jointFriction = 0.02107
+            float drive:angular:physics:stiffness = 2.733756
+            float drive:angular:physics:damping = 0.116906
+            float drive:angular:physics:maxForce = 0.603617
+            custom float revo3:passiveSpringStiffnessNmPerRad = 0.03916
+            custom float revo3:passiveSpringRefRad = 0.74907
+        }
+        over "right_little_PIP_joint" (
+            prepend apiSchemas = ["PhysxJointAPI"]
+        )
+        {
+            float physics:lowerLimit = -10.0
+            float physics:upperLimit = 90.0
+            float physxJoint:armature = 0.0035664
+            float physxJoint:jointFriction = 0.042837
+            float drive:angular:physics:stiffness = 3.45481
+            float drive:angular:physics:damping = 0.133588
+            float drive:angular:physics:maxForce = 0.610333
+            custom float revo3:passiveSpringStiffnessNmPerRad = 0.042867
+            custom float revo3:passiveSpringRefRad = 0.125
+        }
+        over "right_little_DIP_joint" (
+            prepend apiSchemas = ["PhysxJointAPI"]
+        )
+        {
+            float physics:lowerLimit = -20.0
+            float physics:upperLimit = 90.0
+            float physxJoint:armature = 0.0031569
+            float physxJoint:jointFriction = 0.019837
+            float drive:angular:physics:stiffness = 3.116712
+            float drive:angular:physics:damping = 0.130613
+            float drive:angular:physics:maxForce = 0.519038
+            custom float revo3:passiveSpringStiffnessNmPerRad = 0.066033
+            custom float revo3:passiveSpringRefRad = 0.39505
+        }
+        over "right_ring_MPR_joint" (
+            prepend apiSchemas = ["PhysxJointAPI"]
+        )
+        {
+            float physics:lowerLimit = -25.0
+            float physics:upperLimit = 20.0
+            float physxJoint:armature = 0.0009944
+            float physxJoint:jointFriction = 0.000606
+            float drive:angular:physics:stiffness = 2.333741
+            float drive:angular:physics:damping = 0.113806
+            float drive:angular:physics:maxForce = 0.601567
+            custom float revo3:passiveSpringStiffnessNmPerRad = 0.012793
+            custom float revo3:passiveSpringRefRad = 0.01406
+        }
+        over "right_ring_MCP_joint" (
+            prepend apiSchemas = ["PhysxJointAPI"]
+        )
+        {
+            float physics:lowerLimit = -5.0
+            float physics:upperLimit = 90.0
+            float physxJoint:armature = 0.0034154
+            float physxJoint:jointFriction = 0.022249
+            float drive:angular:physics:stiffness = 3.040649
+            float drive:angular:physics:damping = 0.137823
+            float drive:angular:physics:maxForce = 0.647446
+            custom float revo3:passiveSpringStiffnessNmPerRad = 0.050103
+            custom float revo3:passiveSpringRefRad = 0.48225
+        }
+        over "right_ring_PIP_joint" (
+            prepend apiSchemas = ["PhysxJointAPI"]
+        )
+        {
+            float physics:lowerLimit = -10.0
+            float physics:upperLimit = 90.0
+            float physxJoint:armature = 0.0025007
+            float physxJoint:jointFriction = 0.041944
+            float drive:angular:physics:stiffness = 1.891422
+            float drive:angular:physics:damping = 0.079789
+            float drive:angular:physics:maxForce = 0.532504
+            custom float revo3:passiveSpringStiffnessNmPerRad = 0.026424
+            custom float revo3:passiveSpringRefRad = 0.42351
+        }
+        over "right_ring_DIP_joint" (
+            prepend apiSchemas = ["PhysxJointAPI"]
+        )
+        {
+            float physics:lowerLimit = -20.0
+            float physics:upperLimit = 90.0
+            float physxJoint:armature = 0.002885
+            float physxJoint:jointFriction = 0.020886
+            float drive:angular:physics:stiffness = 2.411304
+            float drive:angular:physics:damping = 0.101975
+            float drive:angular:physics:maxForce = 0.560187
+            custom float revo3:passiveSpringStiffnessNmPerRad = 0.035362
+            custom float revo3:passiveSpringRefRad = 0.27412
+        }
+        over "right_middle_MPR_joint" (
+            prepend apiSchemas = ["PhysxJointAPI"]
+        )
+        {
+            float physics:lowerLimit = -20.0
+            float physics:upperLimit = 25.0
+            float physxJoint:armature = 0.0019138
+            float physxJoint:jointFriction = 0.000521
+            float drive:angular:physics:stiffness = 3.202028
+            float drive:angular:physics:damping = 0.175506
+            float drive:angular:physics:maxForce = 0.53881
+            custom float revo3:passiveSpringStiffnessNmPerRad = 0.028368
+            custom float revo3:passiveSpringRefRad = 0.12988
+        }
+        over "right_middle_MCP_joint" (
+            prepend apiSchemas = ["PhysxJointAPI"]
+        )
+        {
+            float physics:lowerLimit = -5.0
+            float physics:upperLimit = 90.0
+            float physxJoint:armature = 0.0033083
+            float physxJoint:jointFriction = 0.039726
+            float drive:angular:physics:stiffness = 3.55482
+            float drive:angular:physics:damping = 0.146709
+            float drive:angular:physics:maxForce = 0.516988
+            custom float revo3:passiveSpringStiffnessNmPerRad = 0.033053
+            custom float revo3:passiveSpringRefRad = 0.04037
+        }
+        over "right_middle_PIP_joint" (
+            prepend apiSchemas = ["PhysxJointAPI"]
+        )
+        {
+            float physics:lowerLimit = -10.0
+            float physics:upperLimit = 90.0
+            float physxJoint:armature = 0.0033353
+            float physxJoint:jointFriction = 0.01383
+            float drive:angular:physics:stiffness = 2.62534
+            float drive:angular:physics:damping = 0.117081
+            float drive:angular:physics:maxForce = 0.599091
+            custom float revo3:passiveSpringStiffnessNmPerRad = 0.035101
+            custom float revo3:passiveSpringRefRad = 0.61632
+        }
+        over "right_middle_DIP_joint" (
+            prepend apiSchemas = ["PhysxJointAPI"]
+        )
+        {
+            float physics:lowerLimit = -20.0
+            float physics:upperLimit = 90.0
+            float physxJoint:armature = 0.0032975
+            float physxJoint:jointFriction = 0.040218
+            float drive:angular:physics:stiffness = 3.448518
+            float drive:angular:physics:damping = 0.155808
+            float drive:angular:physics:maxForce = 0.510691
+            custom float revo3:passiveSpringStiffnessNmPerRad = 0.043564
+            custom float revo3:passiveSpringRefRad = -0.15299
+        }
+        over "right_index_MPR_joint" (
+            prepend apiSchemas = ["PhysxJointAPI"]
+        )
+        {
+            float physics:lowerLimit = -10.0
+            float physics:upperLimit = 30.0
+            float physxJoint:armature = 0.0012981
+            float physxJoint:jointFriction = 0.001161
+            float drive:angular:physics:stiffness = 2.256903
+            float drive:angular:physics:damping = 0.121592
+            float drive:angular:physics:maxForce = 0.687864
+            custom float revo3:passiveSpringStiffnessNmPerRad = 0.004238
+            custom float revo3:passiveSpringRefRad = 0.23108
+        }
+        over "right_index_MCP_joint" (
+            prepend apiSchemas = ["PhysxJointAPI"]
+        )
+        {
+            float physics:lowerLimit = -5.0
+            float physics:upperLimit = 90.0
+            float physxJoint:armature = 0.0039959
+            float physxJoint:jointFriction = 0.04573
+            float drive:angular:physics:stiffness = 3.341938
+            float drive:angular:physics:damping = 0.132959
+            float drive:angular:physics:maxForce = 0.657578
+            custom float revo3:passiveSpringStiffnessNmPerRad = 0.044202
+            custom float revo3:passiveSpringRefRad = 0.30578
+        }
+        over "right_index_PIP_joint" (
+            prepend apiSchemas = ["PhysxJointAPI"]
+        )
+        {
+            float physics:lowerLimit = -10.0
+            float physics:upperLimit = 90.0
+            float physxJoint:armature = 0.0022726
+            float physxJoint:jointFriction = 0.044097
+            float drive:angular:physics:stiffness = 1.96937
+            float drive:angular:physics:damping = 0.077978
+            float drive:angular:physics:maxForce = 0.507394
+            custom float revo3:passiveSpringStiffnessNmPerRad = 0.027059
+            custom float revo3:passiveSpringRefRad = 0.84998
+        }
+        over "right_index_DIP_joint" (
+            prepend apiSchemas = ["PhysxJointAPI"]
+        )
+        {
+            float physics:lowerLimit = -20.0
+            float physics:upperLimit = 90.0
+            float physxJoint:armature = 0.0020617
+            float physxJoint:jointFriction = 0.016581
+            float drive:angular:physics:stiffness = 2.244834
+            float drive:angular:physics:damping = 0.09411
+            float drive:angular:physics:maxForce = 0.498286
+            custom float revo3:passiveSpringStiffnessNmPerRad = 0.030893
+            custom float revo3:passiveSpringRefRad = 0.30041
+        }
+        over "right_thumb_MCP_joint" (
+            prepend apiSchemas = ["PhysxJointAPI"]
+        )
+        {
+            float physics:lowerLimit = 0.0
+            float physics:upperLimit = 75.0
+            float physxJoint:armature = 0.0021821
+            float physxJoint:jointFriction = 0.031039
+            float drive:angular:physics:stiffness = 3.563965
+            float drive:angular:physics:damping = 0.158332
+            float drive:angular:physics:maxForce = 0.636576
+            custom float revo3:passiveSpringStiffnessNmPerRad = 0.073291
+            custom float revo3:passiveSpringRefRad = 0.39881
+        }
+        over "right_thumb_PIP_joint" (
+            prepend apiSchemas = ["PhysxJointAPI"]
+        )
+        {
+            float physics:lowerLimit = -10.0
+            float physics:upperLimit = 90.0
+            float physxJoint:armature = 0.0033846
+            float physxJoint:jointFriction = 0.066126
+            float drive:angular:physics:stiffness = 3.236727
+            float drive:angular:physics:damping = 0.131189
+            float drive:angular:physics:maxForce = 0.534108
+            custom float revo3:passiveSpringStiffnessNmPerRad = 0.063
+            custom float revo3:passiveSpringRefRad = 0.00513
+        }
+        over "right_thumb_DIP_joint" (
+            prepend apiSchemas = ["PhysxJointAPI"]
+        )
+        {
+            float physics:lowerLimit = -20.0
+            float physics:upperLimit = 90.0
+            float physxJoint:armature = 0.0030117
+            float physxJoint:jointFriction = 0.033423
+            float drive:angular:physics:stiffness = 2.557559
+            float drive:angular:physics:damping = 0.113665
+            float drive:angular:physics:maxForce = 0.506228
+            custom float revo3:passiveSpringStiffnessNmPerRad = 0.042603
+            custom float revo3:passiveSpringRefRad = 0.85
+        }
+        over "right_thumb_CMP_joint" (
+            prepend apiSchemas = ["PhysxJointAPI"]
+        )
+        {
+            float physics:lowerLimit = 0.0
+            float physics:upperLimit = 110.0
+            float physxJoint:armature = 0.0042075
+            float physxJoint:jointFriction = 0.04715
+            float drive:angular:physics:stiffness = 3.517636
+            float drive:angular:physics:damping = 0.152841
+            float drive:angular:physics:maxForce = 0.627097
+            custom float revo3:passiveSpringStiffnessNmPerRad = 0.092444
+            custom float revo3:passiveSpringRefRad = 0.81627
+        }
+        over "right_thumb_CMR_joint" (
+            prepend apiSchemas = ["PhysxJointAPI"]
+        )
+        {
+            float physics:lowerLimit = 0.0
+            float physics:upperLimit = 105.0
+            float physxJoint:armature = 0.0042075
+            float physxJoint:jointFriction = 0.107769
+            float drive:angular:physics:stiffness = 3.517636
+            float drive:angular:physics:damping = 0.152841
+            float drive:angular:physics:maxForce = 0.627097
+            custom float revo3:passiveSpringStiffnessNmPerRad = 0.103045
+            custom float revo3:passiveSpringRefRad = 0.12893
+        }
+    }
+}

@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "revo3-unified-sysid"
+version = "1.2.0"
+description = "Unified 21-DoF Electro-Mechanical Grey-Box & 45-deg Differential System Identification for BrainCo REVO3 Ultra21 (MuJoCo + Isaac Lab + Laplace Posterior DR)"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+keywords = ["revo3", "brainco", "dexterous-hand", "system-identification", "mujoco", "isaaclab", "robotics", "domain-randomization"]
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.11",
+    "mujoco>=3.2",
+]
+
+[project.optional-dependencies]
+plots = [
+    "matplotlib>=3.7",
+]
+hardware = [
+    "bc-revo3-sdk>=2.3.2",
+]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+revo3-unified = "revo3_unified.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
