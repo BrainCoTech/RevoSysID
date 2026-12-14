@@ -47,6 +47,23 @@ static inline double clipd(double x, double lo, double hi) {
     return x < lo ? lo : (x > hi ? hi : x);
 }
 
+REVO3_EXPORT void iir1_variable_dt_c(
+    const double* x,
+    const double* alphas,
+    int n,
+    double* out
+) {
+    if (n <= 0) {
+        return;
+    }
+    double pv = x[0];
+    out[0] = pv;
+    for (int i = 1; i < n; ++i) {
+        pv += alphas[i - 1] * (x[i] - pv);
+        out[i] = pv;
+    }
+}
+
 REVO3_EXPORT void rollout_unified_fusion_c(
     mjModel* m, mjData* d,
     int n_sim, int k_act,
@@ -827,6 +844,9 @@ def _bind_c_lib_signatures(lib: ctypes.CDLL) -> ctypes.CDLL:
         p_d, p_d, p_d,
     ]
     lib.rollout_batch_unified_c.restype = None
+    if hasattr(lib, "iir1_variable_dt_c"):
+        lib.iir1_variable_dt_c.argtypes = [p_d, p_d, ctypes.c_int, p_d]
+        lib.iir1_variable_dt_c.restype = None
     return lib
 
 
@@ -889,6 +909,9 @@ def compile_c_kernel_to(out_path: Path, mujoco_mod: Any, *, portable: bool = Fal
         tmp_out = out_path.with_suffix(f".tmp.{os.getpid()}{ext}")
         shutil.copy2(tmp_so, tmp_out)
         os.replace(tmp_out, out_path)
+        if out_path.name.startswith("unified_kernel_prebuilt"):
+            tag_p = out_path.with_suffix(out_path.suffix + ".tag")
+            tag_p.write_text(hashlib.sha256(_C_SOURCE.encode("utf-8")).hexdigest()[:16], encoding="utf-8")
     return out_path
 
 
@@ -917,20 +940,27 @@ def get_unified_c_lib(mujoco_mod: Any) -> ctypes.CDLL | None:
             ext = _native_ext()
 
             # 1. Check for prebuilt portable binary bundled inside release or PyInstaller package
+            c_src_tag = hashlib.sha256(_C_SOURCE.encode("utf-8")).hexdigest()[:16]
+            is_frozen = bool(getattr(sys, "frozen", False))
             prebuilt_dirs = [package_dir()]
-            if getattr(sys, "frozen", False):
+            if is_frozen:
                 meipass = getattr(sys, "_MEIPASS", None)
                 if meipass:
                     prebuilt_dirs.insert(0, Path(meipass) / "revo3_unified")
                     prebuilt_dirs.append(Path(meipass))
+            fallback_prebuilt: Path | None = None
             for bdir in prebuilt_dirs:
                 cand_prebuilt = bdir / f"unified_kernel_prebuilt{ext}"
                 if cand_prebuilt.is_file():
-                    try:
-                        _CACHED_LIB = _load_cdll(cand_prebuilt, mj_lib)
-                        return _CACHED_LIB
-                    except Exception:
-                        pass
+                    fallback_prebuilt = cand_prebuilt
+                    tag_file = cand_prebuilt.with_suffix(ext + ".tag")
+                    tag_matches = tag_file.is_file() and tag_file.read_text(encoding="utf-8").strip() == c_src_tag
+                    if is_frozen or tag_matches:
+                        try:
+                            _CACHED_LIB = _load_cdll(cand_prebuilt, mj_lib)
+                            return _CACHED_LIB
+                        except Exception:
+                            pass
 
             # 2. Compile and cache dynamically if a local C compiler is present
             arch_tag = "win32" if sys.platform == "win32" else ("-mcpu=native" if sys.platform == "darwin" else "-march=native")
@@ -939,10 +969,16 @@ def get_unified_c_lib(mujoco_mod: Any) -> ctypes.CDLL | None:
             ).hexdigest()[:16]
             cache_dir = user_cache_dir("revo3-unified-sysid")
             so_path = cache_dir / f"unified_kernel_{src_hash}{ext}"
-            if not so_path.is_file():
-                compile_c_kernel_to(so_path, mujoco_mod, portable=False)
-            _CACHED_LIB = _load_cdll(so_path, mj_lib)
-            return _CACHED_LIB
+            try:
+                if not so_path.is_file():
+                    compile_c_kernel_to(so_path, mujoco_mod, portable=False)
+                _CACHED_LIB = _load_cdll(so_path, mj_lib)
+                return _CACHED_LIB
+            except Exception:
+                if fallback_prebuilt is not None:
+                    _CACHED_LIB = _load_cdll(fallback_prebuilt, mj_lib)
+                    return _CACHED_LIB
+                raise
         except Exception:
             return None
         finally:

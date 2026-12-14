@@ -434,7 +434,7 @@
   <div class="brand">
     <div class="brand-mark">R3</div>
     <div>
-      <div class="brand-title">REVO3-Unified-SysID v1.3.1 引导上位机</div>
+      <div class="brand-title">REVO3-Unified-SysID v1.3.2 引导上位机</div>
       <div class="brand-sub">BrainCo REVO3 Ultra21 · 21 自由度电-机融合辨识 · MuJoCo / Isaac Lab 真 SI 资产与后验 DR 导出</div>
     </div>
   </div>
@@ -495,7 +495,7 @@
 
       <div id="demo-banner" class="banner info">
         💡 <b>两条使用路径：</b>
-        ① <b>只想直接用仿真资产</b>：点右上角「直接导出预辨识资产」，即可一键生成并下载 v1.2.0 独立 MuJoCo + Isaac Lab + 后验 DR 资产包（全手留出 <code>1.025°</code>，80 Hz RL 步长 <code>1.143°</code>）；
+        ① <b>只想直接用仿真资产</b>：点右上角「直接导出预辨识资产」，即可一键生成并下载 v1.3.2 独立 MuJoCo + Isaac Lab + 后验 DR 资产包（实机未见增益留出 <code>0.312°</code> / 80 Hz <code>0.401°</code> · 基准集 <code>1.018°</code>）；
         ② <b>想标定自己手里的 REVO3</b>：点击「下一步：连接与体检」，按向导完成 50 Hz 安全采数、三阶段辨识与资产导出。
       </div>
 
@@ -638,7 +638,7 @@
     <div class="card">
       <div class="card-head">
         <div>
-          <h2 class="card-title">Step 4 · 一键全手 21 关节融合辨识（v1.2.0 三阶段混合引擎）</h2>
+          <h2 class="card-title">Step 4 · 一键全手 21 关节融合辨识（v1.3.2 三阶段并行混合引擎）</h2>
           <p class="card-sub">自动依次执行：Stage A 双相位电学环 → Stage B1 真 SI 逆动力学初值 → Stage B2 串联链 CMA-ES + 耦合高斯牛顿与拉普拉斯 DR → Stage C 门控残差与双引擎资产导出。</p>
         </div>
         <div class="btn-row">
@@ -709,7 +709,7 @@
       <div class="card-head">
         <div>
           <h2 class="card-title">Step 5 · 导出与下载 MuJoCo + Isaac Lab + 后验 DR 资产</h2>
-          <p class="card-sub">可选用刚刚辨识的新模型，或直接使用内置 <code>v1.2.0</code> 预辨识右手模型（全手留出 <code>1.025°</code>，80 Hz <code>1.143°</code>），一键打包下载。</p>
+          <p class="card-sub">可选用刚刚辨识的新模型，或直接使用内置 <code>v1.3.2</code> 预辨识右手模型（实机留出 <code>0.312°</code> / 80 Hz <code>0.401°</code> · 基准集 <code>1.018°</code>），一键打包下载。</p>
         </div>
         <div class="btn-row">
           <button class="btn primary" id="btn-export" onclick="runExport()">📦 生成 MuJoCo + Isaac Lab 资产</button>

@@ -11,7 +11,7 @@ on:
       release_tag:
         description: "GitHub Release tag name"
         required: true
-        default: "v1.3.1"
+        default: "v1.3.2"
         type: string
       publish_release:
         description: "Publish / update GitHub Release with Ubuntu & Windows packages"
@@ -80,7 +80,7 @@ jobs:
           python -m pip install --upgrade pip wheel
           python -m pip install pyinstaller -e ".[qt,hardware,dev]"
 
-      - name: Run full pytest suite (39 tests including 3D dual-pose Qt GUI & C kernel)
+      - name: Run full pytest suite (42 tests including 3D dual-pose Qt GUI & C kernel)
         shell: bash
         env:
           CI: "true"

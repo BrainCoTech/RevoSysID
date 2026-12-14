@@ -3,6 +3,7 @@ __pycache__/
 *.so
 *.dll
 *.dylib
+*.tag
 *.egg-info/
 .eggs/
 build/

@@ -241,6 +241,12 @@ def zoh_interval_average(
     (`dt = 1 ms .. 12.5 ms`) and provides an exact, continuous piecewise-linear derivative with
     respect to transport delay `delay_s`.
     """
+    n_out = len(t_start)
+    if len(vals) > 0:
+        v0 = float(vals[0])
+        if float(pre_val) == v0 and float(np.min(vals)) == v0 and float(np.max(vals)) == v0:
+            return np.full(n_out, v0, dtype=np.float64)
+
     w = max(float(window_dt), 1e-7)
     if len(tc) > 1 and not bool(np.all(np.diff(tc) > 0.0)):
         keep = np.concatenate((np.diff(tc) > 0.0, np.array([True])))
@@ -355,6 +361,82 @@ class UnifiedRevo3Model:
             thumb_differential=cfg.thumb_differential,
             thumb_T=cfg.thumb_T,
         )
+
+    def clone_updating_joints(self, updated_joints: dict[str, UnifiedJointParams]) -> "UnifiedRevo3Model":
+        """Fast O(k) shallow-array clone updating only modified joints (avoids 35 full-list comprehensions)."""
+        obj = cls_new = object.__new__(UnifiedRevo3Model)
+        obj.joint_names = self.joint_names
+        obj.n_joints = self.n_joints
+        obj.thumb_differential = self.thumb_differential
+        obj.thumb_diff_pair = self.thumb_diff_pair
+        obj.t_diff = self.t_diff
+        obj.diff_global_ids = self.diff_global_ids
+        plist = list(self.params_list)
+        obj.params_list = plist
+
+        for attr in (
+            "delay_s", "curr_lead_s", "tau_elec_s", "i_bias", "c_p", "c_d", "vel_mult",
+            "i_max_pos", "i_max_neg", "i_cont_ratio", "tau_i2t_s", "k_emf",
+            "k_t", "armature", "link_a1", "link_a2", "k_elast", "q_rest", "k_quad", "q_knee",
+            "b_mech", "tau_c_pos", "tau_c_neg", "tau_strib", "v_strib", "v_smooth",
+            "mu_load", "backlash", "k_hyst", "q_lo", "q_hi", "q_mid", "q_half",
+            "imp_kp", "imp_kd", "imp_fric", "imp_eff", "res_cap", "res_w",
+        ):
+            setattr(obj, attr, getattr(self, attr).copy())
+
+        name_map = getattr(self, "_name_to_idx", None)
+        if name_map is None:
+            name_map = {n: i for i, n in enumerate(self.joint_names)}
+            self._name_to_idx = name_map
+        obj._name_to_idx = name_map
+
+        for jn, p in updated_joints.items():
+            idx = name_map.get(jn)
+            if idx is None:
+                continue
+            plist[idx] = p
+            obj.delay_s[idx] = p.delay_ms * 1e-3
+            obj.curr_lead_s[idx] = p.current_obs_lead_ms * 1e-3
+            obj.tau_elec_s[idx] = max(1e-4, p.tau_elec_s)
+            obj.i_bias[idx] = p.i_bias_a
+            obj.c_p[idx] = p.c_p_a_per_unit_rad
+            obj.c_d[idx] = p.c_d_a_per_unit_rads
+            obj.vel_mult[idx] = p.vel_mult
+            obj.i_max_pos[idx] = p.i_max_pos_a
+            obj.i_max_neg[idx] = p.i_max_neg_a
+            obj.i_cont_ratio[idx] = p.i_cont_ratio
+            obj.tau_i2t_s[idx] = p.tau_i2t_s
+            obj.k_emf[idx] = p.k_emf_a_per_rads
+            obj.k_t[idx] = p.k_t_nm_per_a
+            obj.armature[idx] = p.armature
+            obj.link_a1[idx] = p.link_a1
+            obj.link_a2[idx] = p.link_a2
+            obj.k_elast[idx] = p.k_elast_nm_per_rad
+            obj.q_rest[idx] = p.q_rest_rad
+            obj.k_quad[idx] = max(0.0, p.k_elast_quad_nm_per_rad2)
+            obj.q_knee[idx] = p.q_knee_rad
+            obj.b_mech[idx] = p.b_mech_nm_s_per_rad
+            obj.tau_c_pos[idx] = p.tau_c_pos_nm
+            obj.tau_c_neg[idx] = p.tau_c_neg_nm
+            obj.tau_strib[idx] = p.tau_stribeck_nm
+            obj.v_strib[idx] = max(1e-3, p.v_stribeck_rads)
+            obj.v_smooth[idx] = max(1e-3, p.v_smooth_rads)
+            obj.mu_load[idx] = max(0.0, p.mu_load)
+            obj.backlash[idx] = max(0.0, p.backlash_rad)
+            obj.k_hyst[idx] = p.k_hyst_nm_per_rad
+            obj.q_lo[idx] = p.q_lo_rad
+            obj.q_hi[idx] = p.q_hi_rad
+            obj.q_mid[idx] = 0.5 * (p.q_lo_rad + p.q_hi_rad)
+            obj.q_half[idx] = max(0.5 * (p.q_hi_rad - p.q_lo_rad), 1e-3)
+            obj.imp_kp[idx] = p.implicit_stiffness
+            obj.imp_kd[idx] = p.implicit_damping
+            obj.imp_fric[idx] = p.implicit_frictionloss
+            obj.imp_eff[idx] = p.nominal_effort_limit_peak
+            obj.res_cap[idx] = p.res_cap_nm
+            if len(p.res_weights) != 8:
+                raise ValueError(f"Joint {jn!r} res_weights must have length 8, got {len(p.res_weights)}")
+            obj.res_w[idx] = p.res_weights
+        return cls_new
 
     def apply_implicit_backbone_to_mujoco(self, model: mujoco.MjModel, idx_map: dict[str, np.ndarray]) -> None:
         jids = idx_map["jids"]
@@ -658,6 +740,7 @@ class UnifiedRevo3Model:
 
         # Precompute ZOH interval-averaged delayed command tensors (shared when shared_delay=True)
         cmd_shared = 1 if shared_delay else 0
+        dt_key = round(dt, 7)
         if shared_delay:
             qc_all = np.empty((total_steps, k_act), dtype=np.float64)
             dqc_all = np.empty((total_steps, k_act), dtype=np.float64)
@@ -670,18 +753,32 @@ class UnifiedRevo3Model:
                 qc_s, dqc_s = seg["q_cmd"], seg["dq_cmd"]
                 kpc_s = np.broadcast_to(np.asarray(seg["kp_cmd"], dtype=np.float64), qc_s.shape)
                 kdc_s = np.broadcast_to(np.asarray(seg["kd_cmd"], dtype=np.float64), qc_s.shape)
+                seg_zc = seg.get("_zoh_cache") if isinstance(seg, dict) else None
                 for c_i, j in enumerate(act_ids):
-                    tl = tsim - float(m0.delay_s[j])
-                    qc_all[st0:st1, c_i] = zoh_interval_average(tcr, qc_s[:, j], tl, dt, float(qc_s[0, j]))
-                    dqc_all[st0:st1, c_i] = zoh_interval_average(tcr, dqc_s[:, j], tl, dt, 0.0)
-                    kpc_all[st0:st1, c_i] = zoh_interval_average(tcr, kpc_s[:, j], tl, dt, float(kpc_s[0, j]))
-                    kdc_all[st0:st1, c_i] = zoh_interval_average(tcr, kdc_s[:, j], tl, dt, float(kdc_s[0, j]))
+                    d_val = float(m0.delay_s[j])
+                    ck = (dt_key, j, round(d_val, 7))
+                    if seg_zc is not None and ck in seg_zc:
+                        zq, zdq, zkp, zkd = seg_zc[ck]
+                    else:
+                        tl = tsim - d_val
+                        zq = zoh_interval_average(tcr, qc_s[:, j], tl, dt, float(qc_s[0, j]))
+                        zdq = zoh_interval_average(tcr, dqc_s[:, j], tl, dt, 0.0)
+                        zkp = zoh_interval_average(tcr, kpc_s[:, j], tl, dt, float(kpc_s[0, j]))
+                        zkd = zoh_interval_average(tcr, kdc_s[:, j], tl, dt, float(kdc_s[0, j]))
+                        if seg_zc is not None:
+                            if len(seg_zc) > 384:
+                                seg_zc.clear()
+                            seg_zc[ck] = (zq, zdq, zkp, zkd)
+                    qc_all[st0:st1, c_i] = zq
+                    dqc_all[st0:st1, c_i] = zdq
+                    kpc_all[st0:st1, c_i] = zkp
+                    kdc_all[st0:st1, c_i] = zkd
         else:
             qc_all = np.empty((n_cand, total_steps, k_act), dtype=np.float64)
             dqc_all = np.empty((n_cand, total_steps, k_act), dtype=np.float64)
             kpc_all = np.empty((n_cand, total_steps, k_act), dtype=np.float64)
             kdc_all = np.empty((n_cand, total_steps, k_act), dtype=np.float64)
-            # Cache by (seg_idx, local_col, round(delay_s, 7)) to avoid redundant ZOH interp across identical delays
+            # Cache by (seg_idx, local_col, round(delay_s, 7)) + optional per-segment persistent cache
             z_cache: dict[tuple[int, int, float], tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
             for s_i, seg in enumerate(segs):
                 st0, st1 = int(seg_step_off[s_i]), int(seg_step_off[s_i] + seg_n_sim[s_i])
@@ -690,18 +787,28 @@ class UnifiedRevo3Model:
                 qc_s, dqc_s = seg["q_cmd"], seg["dq_cmd"]
                 kpc_s = np.broadcast_to(np.asarray(seg["kp_cmd"], dtype=np.float64), qc_s.shape)
                 kdc_s = np.broadcast_to(np.asarray(seg["kd_cmd"], dtype=np.float64), qc_s.shape)
+                seg_zc = seg.get("_zoh_cache") if isinstance(seg, dict) else None
                 for cand_i, vm in enumerate(models):
                     for c_i, j in enumerate(act_ids):
                         d_key = round(float(vm.delay_s[j]), 7)
                         ck = (s_i, c_i, d_key)
                         if ck not in z_cache:
-                            tl = tsim - d_key
-                            z_cache[ck] = (
-                                zoh_interval_average(tcr, qc_s[:, j], tl, dt, float(qc_s[0, j])),
-                                zoh_interval_average(tcr, dqc_s[:, j], tl, dt, 0.0),
-                                zoh_interval_average(tcr, kpc_s[:, j], tl, dt, float(kpc_s[0, j])),
-                                zoh_interval_average(tcr, kdc_s[:, j], tl, dt, float(kdc_s[0, j])),
-                            )
+                            p_ck = (dt_key, j, d_key)
+                            if seg_zc is not None and p_ck in seg_zc:
+                                z_cache[ck] = seg_zc[p_ck]
+                            else:
+                                tl = tsim - d_key
+                                entry = (
+                                    zoh_interval_average(tcr, qc_s[:, j], tl, dt, float(qc_s[0, j])),
+                                    zoh_interval_average(tcr, dqc_s[:, j], tl, dt, 0.0),
+                                    zoh_interval_average(tcr, kpc_s[:, j], tl, dt, float(kpc_s[0, j])),
+                                    zoh_interval_average(tcr, kdc_s[:, j], tl, dt, float(kdc_s[0, j])),
+                                )
+                                z_cache[ck] = entry
+                                if seg_zc is not None:
+                                    if len(seg_zc) > 384:
+                                        seg_zc.clear()
+                                    seg_zc[p_ck] = entry
                         zq, zdq, zkp, zkd = z_cache[ck]
                         qc_all[cand_i, st0:st1, c_i] = zq
                         dqc_all[cand_i, st0:st1, c_i] = zdq
@@ -777,30 +884,79 @@ class UnifiedRevo3Model:
         finally:
             mj_model.opt.disableflags = prev_dis
 
-        results: list[list[tuple[np.ndarray, np.ndarray, np.ndarray]]] = []
-        for cand_i, vm in enumerate(models):
-            cand_res = []
-            for s_i in range(n_segs):
-                st0, st1 = int(seg_step_off[s_i]), int(seg_step_off[s_i] + seg_n_sim[s_i])
-                tr = t_rels[s_i]
-                tsim = t_sims[s_i]
-                qs_raw = q_out_all[cand_i, st0:st1]
-                dqs_raw = dq_out_all[cand_i, st0:st1]
-                is_raw = i_out_all[cand_i, st0:st1]
-                if not np.all(np.isfinite(qs_raw)):
-                    nan_arr = np.full((len(tr), k_act), np.nan, dtype=np.float64)
-                    cand_res.append((nan_arr, nan_arr, nan_arr))
-                    continue
-                q_ev = np.empty((len(tr), k_act), dtype=np.float64)
-                dq_ev = np.empty((len(tr), k_act), dtype=np.float64)
-                i_ev = np.empty((len(tr), k_act), dtype=np.float64)
-                for c_i, j in enumerate(act_ids):
-                    q_ev[:, c_i] = np.interp(tr, tsim, qs_raw[:, c_i])
-                    dq_ev[:, c_i] = np.interp(tr, tsim, dqs_raw[:, c_i])
-                    ti = np.clip(tr + float(vm.curr_lead_s[j]), tsim[0], tsim[-1])
-                    i_ev[:, c_i] = np.interp(ti, tsim, is_raw[:, c_i])
-                cand_res.append((q_ev, dq_ev, i_ev))
-            results.append(cand_res)
+        # Vectorized uniform-grid linear interpolation onto `t_rels[s_i]` across all candidates & joints
+        inv_dt = 1.0 / dt
+        leads_mat = np.array([vm.curr_lead_s[act_arr] for vm in models], dtype=np.float64)  # (n_cand, k_act)
+        shared_leads = bool(n_cand == 1 or np.all(leads_mat == leads_mat[0]))
+        results: list[list[tuple[np.ndarray, np.ndarray, np.ndarray]]] = [[] for _ in range(n_cand)]
+
+        for s_i in range(n_segs):
+            st0 = int(seg_step_off[s_i])
+            ns = int(seg_n_sim[s_i])
+            st1 = st0 + ns
+            tr = t_rels[s_i]
+            n_tr = len(tr)
+
+            qs_seg = q_out_all[:, st0:st1, :]
+            dqs_seg = dq_out_all[:, st0:st1, :]
+            is_seg = i_out_all[:, st0:st1, :]
+            fin_mask = (
+                np.isfinite(qs_seg).all(axis=(1, 2))
+                & np.isfinite(dqs_seg).all(axis=(1, 2))
+                & np.isfinite(is_seg).all(axis=(1, 2))
+            )
+            fin_idx = np.flatnonzero(fin_mask)
+
+            if len(fin_idx) > 0:
+                qs_f = qs_seg[fin_idx]
+                dqs_f = dqs_seg[fin_idx]
+                is_f = is_seg[fin_idx]
+                if ns <= 1:
+                    q_b = np.repeat(qs_f[:, :1, :], n_tr, axis=1)
+                    dq_b = np.repeat(dqs_f[:, :1, :], n_tr, axis=1)
+                    i_b = np.repeat(is_f[:, :1, :], n_tr, axis=1)
+                else:
+                    max_u = float(ns - 1)
+                    tsim_end = max_u * dt
+                    u_q = np.clip(tr * inv_dt, 0.0, max_u)
+                    i0_q = np.minimum(u_q.astype(np.intp), ns - 2)
+                    w_q = (u_q - i0_q)[None, :, None]
+                    q0_f = qs_f[:, i0_q, :]
+                    q_b = q0_f + w_q * (qs_f[:, i0_q + 1, :] - q0_f)
+                    dq0_f = dqs_f[:, i0_q, :]
+                    dq_b = dq0_f + w_q * (dqs_f[:, i0_q + 1, :] - dq0_f)
+
+                    if shared_leads:
+                        ti = np.clip(tr[:, None] + leads_mat[0, None, :], 0.0, tsim_end)
+                        u_i = np.clip(ti * inv_dt, 0.0, max_u)
+                        i0_i = np.minimum(u_i.astype(np.intp), ns - 2)
+                        w_i = (u_i - i0_i)[None, :, :]
+                        col_idx = np.arange(k_act)[None, :]
+                        is0_f = is_f[:, i0_i, col_idx]
+                        i_b = is0_f + w_i * (is_f[:, i0_i + 1, col_idx] - is0_f)
+                    else:
+                        leads_f = leads_mat[fin_idx]
+                        ti = np.clip(tr[None, :, None] + leads_f[:, None, :], 0.0, tsim_end)
+                        u_i = np.clip(ti * inv_dt, 0.0, max_u)
+                        i0_i = np.minimum(u_i.astype(np.intp), ns - 2)
+                        w_i = u_i - i0_i
+                        c_idx = np.arange(len(fin_idx))[:, None, None]
+                        col_idx = np.arange(k_act)[None, None, :]
+                        is0_f = is_f[c_idx, i0_i, col_idx]
+                        i_b = is0_f + w_i * (is_f[c_idx, i0_i + 1, col_idx] - is0_f)
+            else:
+                q_b = dq_b = i_b = np.empty((0, n_tr, k_act), dtype=np.float64)
+
+            nan_arr: np.ndarray | None = None
+            f_pos = 0
+            for cand_i in range(n_cand):
+                if fin_mask[cand_i]:
+                    results[cand_i].append((q_b[f_pos], dq_b[f_pos], i_b[f_pos]))
+                    f_pos += 1
+                else:
+                    if nan_arr is None:
+                        nan_arr = np.full((n_tr, k_act), np.nan, dtype=np.float64)
+                    results[cand_i].append((nan_arr, nan_arr, nan_arr))
         return results
 
     def _rollout_python_fallback(

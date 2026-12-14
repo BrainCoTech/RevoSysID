@@ -1,7 +1,7 @@
-# BrainCo REVO3 Ultra21 系统辨识、三维连通与仿真资产套件（Ubuntu AppImage / tar.gz & Windows 版 v1.3.1）
+# BrainCo REVO3 Ultra21 系统辨识、三维连通与仿真资产套件（Ubuntu AppImage / tar.gz & Windows 版 v1.3.2）
 
 > 面向 **Ubuntu 22.04 / 24.04（x86_64 / aarch64）** 与 **Windows 10 / 11（x64）** 的跨平台一体化交付套件。
-> 基于 BrainCo 官方 `RevoSysID v1.3.1` 统一电-机灰盒内核构建，集成 **PySide6 原生桌面端三维双姿态（期望轨迹 + 真机反馈）工作台**、**5 步中文 Web 引导上位机**、**RS-485 5Mbps 连通监控与强制急停回读链路**、**预编译多核 C 加速辨识引擎（Ubuntu `.so` / Windows `.dll`）**、**独立预标定 MuJoCo / Isaac Lab / OpenUSD 资产**与 **拉普拉斯后验域随机化（Posterior DR）**。
+> 基于 BrainCo 官方 `RevoSysID v1.3.2` 统一电-机灰盒内核构建，集成 **PySide6 原生桌面端三维双姿态（期望轨迹 + 真机反馈）工作台**、**5 步中文 Web 引导上位机**、**RS-485 5Mbps 连通监控与强制急停回读链路**、**预编译多核 C 加速辨识引擎（Ubuntu `.so` / Windows `.dll`）**、**独立预标定 MuJoCo / Isaac Lab / OpenUSD 资产**与 **拉普拉斯后验域随机化（Posterior DR）**。
 
 ---
 

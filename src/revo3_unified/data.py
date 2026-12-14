@@ -5,6 +5,7 @@ import json
 import math
 from pathlib import Path
 from typing import Any
+import zipfile
 
 import numpy as np
 
@@ -123,22 +124,33 @@ def _load_capture_dir(cap_dir: Path) -> dict[str, np.ndarray]:
         with np.load(str(fb_path), allow_pickle=True) as z:
             keys = set(z.keys())
             if "state_host_ns" in keys:
-                # Native Revo3Controller / collector.py schema
+                # Native Revo3Controller / collector.py schema (plus tolerant fallbacks for minimal user feedback.npz)
                 st_ns = np.asarray(z["state_host_ns"], dtype=np.int64)
-                sent = np.asarray(z["command_sent"], dtype=bool)
+                if "command_sent" in keys:
+                    sent = np.asarray(z["command_sent"], dtype=bool)
+                elif "cmd_sent" in keys:
+                    sent = np.asarray(z["cmd_sent"], dtype=bool)
+                else:
+                    sent = np.ones(len(st_ns), dtype=bool)
                 if not np.any(sent):
                     raise ValueError(f"No sent commands recorded in {fb_path}")
-                sr_ns = np.asarray(z["send_return_ns"][sent], dtype=np.int64)
+                raw_sr = z["send_return_ns"] if "send_return_ns" in keys else (z["cmd_sent_ns"] if "cmd_sent_ns" in keys else st_ns)
+                sr_ns = np.asarray(raw_sr, dtype=np.int64)[sent]
                 t0 = min(int(st_ns[0]), int(sr_ns[0]))
                 t_fb = (st_ns - t0).astype(np.float64) * 1e-9
                 ct = (sr_ns - t0).astype(np.float64) * 1e-9
                 q = np.asarray(z["q"], dtype=np.float64)
-                v = np.asarray(z["qd"], dtype=np.float64)
-                eff = np.asarray(z["effort"], dtype=np.float64)
-                qt = np.asarray(z["q_cmd"][sent], dtype=np.float64)
-                vt = np.asarray(z["qd_cmd"][sent], dtype=np.float64)
-                kp = np.asarray(z["kp"][sent], dtype=np.float64)
-                kd = np.asarray(z["kd"][sent], dtype=np.float64)
+                if "qd" in keys:
+                    v = np.asarray(z["qd"], dtype=np.float64)
+                elif "v" in keys:
+                    v = np.asarray(z["v"], dtype=np.float64)
+                else:
+                    v = np.gradient(q, t_fb, axis=0) if len(t_fb) > 1 else np.zeros_like(q)
+                eff = np.asarray(z["effort"], dtype=np.float64) if "effort" in keys else np.zeros_like(q)
+                qt = np.asarray(z["q_cmd"], dtype=np.float64)[sent] if "q_cmd" in keys else q[sent].copy()
+                vt = np.asarray(z["qd_cmd"], dtype=np.float64)[sent] if "qd_cmd" in keys else np.zeros_like(qt)
+                kp = np.asarray(z["kp"], dtype=np.float64)[sent] if "kp" in keys else np.full_like(qt, 2.0)
+                kd = np.asarray(z["kd"], dtype=np.float64)[sent] if "kd" in keys else np.full_like(qt, 0.2)
             else:
                 # Alternate normalized feedback.npz schema
                 t_fb = np.asarray(z["time_ns"], dtype=np.float64) * 1e-9
@@ -153,7 +165,13 @@ def _load_capture_dir(cap_dir: Path) -> dict[str, np.ndarray]:
                 vt = np.asarray(z["target_qvel"], dtype=np.float64)
                 kp = np.asarray(z["kp"], dtype=np.float64)
                 kd = np.asarray(z["kd"], dtype=np.float64)
-            split = z["split"].astype(str) if "split" in keys else np.full(len(t_fb), "fit")
+            if "split" in keys:
+                split = z["split"].astype(str)
+            elif len(t_fb) >= 100:
+                n_fit = int(round(0.80 * len(t_fb)))
+                split = np.array(["fit"] * n_fit + ["validation"] * (len(t_fb) - n_fit), dtype="<U12")
+            else:
+                split = np.full(len(t_fb), "fit")
             stage = z["stage"].astype(str) if "stage" in keys else np.full(len(t_fb), "main")
     elif raw_path.is_file():
         with np.load(str(raw_path), allow_pickle=True) as z:
@@ -190,9 +208,67 @@ def _load_capture_dir(cap_dir: Path) -> dict[str, np.ndarray]:
     return dict(t_fb=t_fb, ct=ct, q=q, v=v, effort=eff, qt=qt, vt=vt, kp=kp, kd=kd, split=split, stage=stage)
 
 
+def is_bundled_npz_dataset(path: Path | str) -> bool:
+    """Return True if `path` is a multi-regime `.npz` dataset archive containing `meta_json` (not raw `feedback.npz`)."""
+    p = Path(path).expanduser().resolve()
+    if not (p.is_file() and p.suffix == ".npz"):
+        return False
+    try:
+        with zipfile.ZipFile(p, "r") as zf:
+            return "meta_json.npy" in zf.namelist()
+    except Exception:
+        return False
+
+
+def _infer_single_capture_manifest(cap_dir: Path, cap_d: dict[str, np.ndarray]) -> dict[str, Any]:
+    """Synthesize a 1-capture manifest dict for a standalone capture directory (`feedback.npz` without `manifest.json`)."""
+    src_p = cap_dir / "source.json"
+    src_data: dict[str, Any] = {}
+    if src_p.is_file():
+        try:
+            src_data = json.loads(src_p.read_text(encoding="utf-8"))
+        except Exception:
+            src_data = {}
+
+    name_low = (str(src_data.get("plan") or "") + " " + cap_dir.name).lower()
+    if "plant" in name_low or "plan_t" in name_low or "diff" in name_low:
+        plan = "planT"
+    elif "pland" in name_low or "plan_d" in name_low or "j16_j18" in name_low:
+        plan = "planD"
+    elif "planc" in name_low or "plan_c" in name_low or "j00_j15" in name_low:
+        plan = "planC"
+    else:
+        std_sdk = np.std(cap_d["qt"], axis=0) if len(cap_d["qt"]) > 1 else np.zeros(21)
+        sum_c = float(np.sum(std_sdk[:16]))
+        sum_d = float(np.sum(std_sdk[16:19]))
+        sum_t = float(np.sum(std_sdk[19:21]))
+        plan = "planT" if (sum_t >= max(sum_c, sum_d) and sum_t > 1e-3) else ("planD" if sum_d > sum_c else "planC")
+
+    kp_arr = cap_d.get("kp")
+    kd_arr = cap_d.get("kd")
+    kp_v = float(src_data.get("kp") or (float(np.median(kp_arr)) if kp_arr is not None and kp_arr.size and np.all(np.isfinite(kp_arr)) else 2.0))
+    kd_v = float(src_data.get("kd") or (float(np.median(kd_arr)) if kd_arr is not None and kd_arr.size and np.all(np.isfinite(kd_arr)) else 0.2))
+    serial = str((src_data.get("device") or {}).get("serial") or cap_dir.name)
+    return {
+        "serial_number": serial,
+        "captures": [
+            {
+                "id": cap_dir.name,
+                "path": str(cap_dir),
+                "plan": plan,
+                "gain_role": "train",
+                "kp": kp_v,
+                "kd": kd_v,
+            }
+        ],
+    }
+
+
 def extract_manifest_serial(manifest_or_dir: Path | str) -> str:
     """Resolve true hardware serial number from manifest.json or capture `source.json` metadata."""
     p = Path(manifest_or_dir).expanduser().resolve()
+    if p.is_file() and p.name in ("feedback.npz", "raw_pace_order.npz"):
+        p = p.parent
     mpath = p / "manifest.json" if p.is_dir() else p
     if mpath.is_file():
         try:
@@ -211,16 +287,31 @@ def extract_manifest_serial(manifest_or_dir: Path | str) -> str:
                         return str(sn)
         except Exception:
             pass
+    if p.is_dir() and (p / "source.json").is_file():
+        try:
+            sdata = json.loads((p / "source.json").read_text(encoding="utf-8"))
+            sn = (sdata.get("device") or {}).get("serial")
+            if sn:
+                return str(sn)
+        except Exception:
+            pass
     return mpath.parent.name if mpath.name == "manifest.json" else p.name
 
 
 def load_manifest_dataset(
     manifest_or_dir: Path | str,
 ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]], dict[str, list[dict[str, Any]]]]:
-    """Load a `revo3-sysid` 50 Hz multi-gain campaign manifest into `(fit_by_finger, val_by_finger, holdout_gain_by_finger)`."""
+    """Load a `revo3-sysid` 50 Hz multi-gain campaign manifest (or single capture directory / `feedback.npz`) into `(fit_by_finger, val_by_finger, holdout_gain_by_finger)`."""
     p = Path(manifest_or_dir).expanduser().resolve()
+    if p.is_file() and p.name in ("feedback.npz", "raw_pace_order.npz"):
+        p = p.parent
     mpath = p / "manifest.json" if p.is_dir() else p
-    manifest = json.loads(mpath.read_text(encoding="utf-8"))
+    if mpath.is_file():
+        manifest = json.loads(mpath.read_text(encoding="utf-8"))
+    elif p.is_dir() and ((p / "feedback.npz").is_file() or (p / "raw_pace_order.npz").is_file()):
+        manifest = _infer_single_capture_manifest(p, _load_capture_dir(p))
+    else:
+        raise FileNotFoundError(f"Expected manifest.json or feedback.npz capture directory at {p}")
     s2p = sdk_to_policy_indices(POLICY_JOINT_NAMES)
 
     fit_by_finger: dict[str, list[dict[str, Any]]] = {f: [] for f in FINGER_ORDER}
@@ -328,7 +419,7 @@ def load_combined_datasets(
     for di, p_raw in enumerate(paths):
         ds = Path(p_raw).expanduser().resolve()
         prefix = f"ds{di}_" if len(paths) > 1 else ""
-        if ds.is_file() and ds.suffix == ".npz":
+        if is_bundled_npz_dataset(ds):
             meta, raw = load_npz_dataset(ds)
             if serial == "unknown":
                 serial = str(meta.get("serial_number", ds.stem))

@@ -52,6 +52,7 @@ from PySide6.QtGui import (  # noqa: E402
     QPainter,
     QPainterPath,
     QPen,
+    QPixmap,
     QWheelEvent,
 )
 from PySide6.QtWidgets import QWidget  # noqa: E402
@@ -101,7 +102,7 @@ def compile_visual_hand_model(xml_path: Path | str | None = None) -> tuple[mujoc
         specular="0.22 0.25 0.30",
         active="1",
     )
-    ET.SubElement(vis_el, "quality", shadowsize="2048", offsamples="4")
+    ET.SubElement(vis_el, "quality", shadowsize="2048", offsamples="2")
     ET.SubElement(vis_el, "global", offwidth="1920", offheight="1200")
     ET.SubElement(vis_el, "rgba", haze="0.06 0.08 0.12 1")
 
@@ -252,16 +253,25 @@ class MuJoCoDualHandViewport(QWidget):
                 cur = int(self.model.body_parentid[cur])
 
         self._renderer: mujoco.Renderer | None = None
+        self._fallback_scene = mujoco.MjvScene(self.model, maxgeom=16)
         self._ren_w: int = 0
         self._ren_h: int = 0
         self._gl_error: str | None = None
         self._last_rgb: np.ndarray | None = None
+        self._cached_pixmap: QPixmap | None = None
+        self._pose_rev: int = 1
+        self._cached_render_key: tuple[Any, ...] | None = None
         self._last_drag_pos: QPoint | None = None
         self._drag_btn: Qt.MouseButton = Qt.MouseButton.NoButton
         self._fps_ema: float = 30.0
         self._last_paint_t: float = time.perf_counter()
 
         self._sync_mjdata()
+
+    def mark_dirty(self) -> None:
+        self._pose_rev += 1
+        self._cached_render_key = None
+        self._cached_pixmap = None
 
     def close_gl(self) -> None:
         if self._renderer is not None:
@@ -286,6 +296,7 @@ class MuJoCoDualHandViewport(QWidget):
             dq.clear()
         for dq in self._trail_real:
             dq.clear()
+        self.mark_dirty()
         self.update()
 
     def update_poses(
@@ -298,28 +309,43 @@ class MuJoCoDualHandViewport(QWidget):
         source_label: str | None = None,
     ) -> None:
         """Update desired & feedback 21-DoF poses (in `POLICY_JOINT_NAMES` order, radians) and schedule repaint."""
-        self.q_des = np.asarray(q_des_policy, dtype=np.float64).reshape(DOF).copy()
-        self.q_real = np.asarray(q_real_policy, dtype=np.float64).reshape(DOF).copy()
-        if effort_policy is not None:
-            self.effort_a = np.asarray(effort_policy, dtype=np.float64).reshape(DOF).copy()
-        if source_label is not None:
+        q_des_new = np.asarray(q_des_policy, dtype=np.float64).reshape(DOF)
+        q_real_new = np.asarray(q_real_policy, dtype=np.float64).reshape(DOF)
+        eff_new = np.asarray(effort_policy, dtype=np.float64).reshape(DOF) if effort_policy is not None else None
+
+        pose_changed = not (np.allclose(q_des_new, self.q_des, atol=1e-6) and np.allclose(q_real_new, self.q_real, atol=1e-6))
+        eff_changed = eff_new is not None and not np.allclose(eff_new, self.effort_a, atol=1e-4)
+        lbl_changed = source_label is not None and source_label != self.source_label
+
+        if pose_changed:
+            self.q_des = q_des_new.copy()
+            self.q_real = q_real_new.copy()
+            self._sync_mjdata()
+        if eff_new is not None and eff_changed:
+            self.effort_a = eff_new.copy()
+        if lbl_changed and source_label is not None:
             self.source_label = source_label
 
-        self._sync_mjdata()
-
+        trail_added = False
         now = time.perf_counter()
         if record_trail and (now - self._last_trail_push_t >= 0.030):
             self._last_trail_push_t = now
             tip_ids = self._idx["tip_body_ids"]
             for i, bid in enumerate(tip_ids):
                 if bid >= 0:
-                    p_d = self.data_des.xpos[bid].copy()
-                    p_r = self.data_real.xpos[bid].copy()
+                    p_d = self.data_des.xpos[bid]
+                    p_r = self.data_real.xpos[bid]
                     if not self._trail_des[i] or float(np.linalg.norm(p_d - self._trail_des[i][-1])) > 8e-4:
-                        self._trail_des[i].append(p_d)
+                        self._trail_des[i].append(p_d.copy())
+                        trail_added = True
                     if not self._trail_real[i] or float(np.linalg.norm(p_r - self._trail_real[i][-1])) > 8e-4:
-                        self._trail_real[i].append(p_r)
-        self.update()
+                        self._trail_real[i].append(p_r.copy())
+                        trail_added = True
+
+        if pose_changed or (eff_changed and self.thermal_tint) or trail_added:
+            self.mark_dirty()
+        if pose_changed or eff_changed or lbl_changed or trail_added:
+            self.update()
 
     def _sync_mjdata(self) -> None:
         qadr = self._idx["qpos_adr"]
@@ -495,10 +521,28 @@ class MuJoCoDualHandViewport(QWidget):
         return renderer.render().copy()
 
     def render_rgb_frame(self, width: int | None = None, height: int | None = None) -> np.ndarray | None:
-        """Render the current 3D view into an `(H, W, 3)` `uint8` RGB numpy array."""
+        """Render the current 3D view into an `(H, W, 3)` `uint8` RGB numpy array (with automatic dirty-frame cache)."""
         dpr = max(1.0, float(self.devicePixelRatioF()))
         w = int((self.width() if width is None else width) * (1.0 if width is not None else dpr))
         h = int((self.height() if height is None else height) * (1.0 if height is not None else dpr))
+        rkey = (
+            w,
+            h,
+            self.view_mode,
+            bool(self.show_ghost),
+            bool(self.show_trails),
+            bool(self.thermal_tint),
+            round(float(self.cam.azimuth), 4),
+            round(float(self.cam.elevation), 4),
+            round(float(self.cam.distance), 5),
+            round(float(self.cam.lookat[0]), 5),
+            round(float(self.cam.lookat[1]), 5),
+            round(float(self.cam.lookat[2]), 5),
+            self._pose_rev,
+        )
+        if self._last_rgb is not None and self._cached_render_key == rkey:
+            return self._last_rgb
+
         if self.view_mode == "split":
             half_w = max(96, w // 2)
             ren = self._ensure_renderer(half_w, h)
@@ -514,6 +558,8 @@ class MuJoCoDualHandViewport(QWidget):
                 return None
             rgb = self._render_single(ren, self.view_mode)
         self._last_rgb = np.ascontiguousarray(rgb)
+        self._cached_render_key = rkey
+        self._cached_pixmap = None
         return self._last_rgb
 
     def grab_rgb_array(self) -> np.ndarray | None:
@@ -565,9 +611,11 @@ class MuJoCoDualHandViewport(QWidget):
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
 
         if rgb is not None:
-            rh, rw, _ = rgb.shape
-            qimg = QImage(rgb.data, rw, rh, 3 * rw, QImage.Format.Format_RGB888)
-            painter.drawImage(self.rect(), qimg)
+            if self._cached_pixmap is None:
+                rh, rw, _ = rgb.shape
+                qimg = QImage(rgb.data, rw, rh, 3 * rw, QImage.Format.Format_RGB888).copy()
+                self._cached_pixmap = QPixmap.fromImage(qimg)
+            painter.drawPixmap(self.rect(), self._cached_pixmap)
         else:
             self._draw_wireframe_fallback(painter)
 
@@ -654,23 +702,23 @@ class MuJoCoDualHandViewport(QWidget):
             or bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         )
         if is_pan:
-            mujoco.mjv_moveCamera(
-                self.model,
-                int(mujoco.mjtMouse.mjMOUSE_MOVE_V),
-                dx / h,
-                dy / h,
-                mujoco.MjvScene(),
-                self.cam,
-            )
+            act = int(mujoco.mjtMouse.mjMOUSE_MOVE_V)
+            try:
+                mujoco.mjv_moveCamera(self.model, act, dx / h, dy / h, self.cam)
+            except TypeError:
+                scn = self._renderer.scene if self._renderer is not None else self._fallback_scene
+                mujoco.mjv_moveCamera(self.model, act, dx / h, dy / h, scn, self.cam)
         elif self._drag_btn == Qt.MouseButton.LeftButton:
             self.cam.azimuth = float(self.cam.azimuth - dx * 0.42)
             self.cam.elevation = float(np.clip(self.cam.elevation - dy * 0.35, -89.0, 89.0))
+        self.mark_dirty()
         self.update()
 
     def wheelEvent(self, event: QWheelEvent) -> None:  # noqa: N802
         delta = event.angleDelta().y()
         factor = math.exp(-delta * 0.00085)
         self.cam.distance = float(np.clip(self.cam.distance * factor, 0.11, 0.85))
+        self.mark_dirty()
         self.update()
 
 

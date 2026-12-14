@@ -272,6 +272,11 @@ def build_standalone_release(*, out_dir: Path, skip_smoke_test: bool = False, ke
         str(REPO_ROOT / "src"),
         "--add-binary",
         f"{prebuilt_path}{sep}revo3_unified",
+        *(
+            ["--add-data", f"{prebuilt_path.with_suffix(ext + '.tag')}{sep}revo3_unified"]
+            if prebuilt_path.with_suffix(ext + ".tag").is_file()
+            else []
+        ),
         "--collect-binaries",
         "mujoco",
         "--collect-data",

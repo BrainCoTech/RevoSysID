@@ -16,7 +16,7 @@ from typing import Any
 import mujoco
 import numpy as np
 from PySide6.QtCore import QTimer, Qt, QThread, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QShortcut
+from PySide6.QtGui import QAction, QBrush, QColor, QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -58,10 +58,11 @@ from .constants import (
     policy_to_sdk_indices,
     sdk_to_policy_indices,
 )
-from .data import ensure_disjoint_holdout_splits, load_npz_dataset
+from .data import ensure_disjoint_holdout_splits, is_bundled_npz_dataset, load_npz_dataset
 from .device import JOINT_NAMES as SDK_SHORT_NAMES, Revo3Device, list_serial_ports
 from .dynamics import UnifiedConfig, UnifiedRevo3Model
 from .gui_server import GuiAppState, _run_hw_worker, _sdk_available
+from .isaaclab_actuator import Revo3UnifiedBatchedActuatorCore
 from .model import build_model_index, compile_revo3_model
 from .paths import (
     build_internal_module_cmd,
@@ -244,7 +245,7 @@ def _build_pose_preset_policy(name: str) -> np.ndarray:
 
 
 class LiveGreyBoxStepper:
-    """Real-time single-step 21-DoF Electro-Mechanical Grey-Box simulator for zero-hardware trajectory preview."""
+    """Real-time single-step 21-DoF Electro-Mechanical Grey-Box simulator matching `_c_kernel.py` full physics."""
 
     def __init__(self, config: UnifiedConfig, dt: float = 0.002) -> None:
         self.config = config
@@ -254,8 +255,9 @@ class LiveGreyBoxStepper:
         self.idx = build_model_index(self.model, config.joint_names)
         self.data = mujoco.MjData(self.model)
         self.vm = UnifiedRevo3Model.from_config(config)
+        self._thumb_T = np.asarray(config.thumb_T, dtype=np.float64)
 
-        # Configure implicit PD backbone matching UnifiedRevo3Model
+        # Configure IMPLICITFAST backbone + linear passive return spring matching UnifiedRevo3Model
         aids = self.idx["aids"]
         dofs = self.idx["dof_adr"]
         jids = self.idx["jids"]
@@ -269,13 +271,17 @@ class LiveGreyBoxStepper:
         self.model.jnt_stiffness[jids] = self.vm.k_elast
         self.model.qpos_spring[qadrs] = self.vm.q_rest
 
-        self._max_delay_steps = max(2, int(math.ceil(float(np.max(self.vm.delay_s)) / self.dt)) + 3)
-        self._q_hist = np.zeros((self._max_delay_steps, DOF), dtype=np.float64)
-        self._dq_hist = np.zeros((self._max_delay_steps, DOF), dtype=np.float64)
-        self._delay_steps = np.clip(np.round(self.vm.delay_s / self.dt).astype(int), 0, self._max_delay_steps - 1)
-        self._i_state = np.zeros(DOF, dtype=np.float64)
-        self._therm = np.zeros(DOF, dtype=np.float64)
-        self._alpha_e = 1.0 - np.exp(-self.dt / self.vm.tau_elec_s)
+        # Full physics actuator core (4-quadrant Back-EMF, i^2*t, 45-deg thumb diff, linkage r(q), backlash & residual)
+        self.core = Revo3UnifiedBatchedActuatorCore(
+            config,
+            config.joint_names,
+            kp_cmd=2.0,
+            kd_cmd=0.2,
+            sim_dt=self.dt,
+            num_envs=1,
+            include_passive_spring=False,
+            use_residual_head=True,
+        )
         self.reset(np.zeros(DOF, dtype=np.float64))
 
     def reset(self, q0_policy: np.ndarray) -> None:
@@ -284,10 +290,16 @@ class LiveGreyBoxStepper:
         self.data.qpos[self.idx["qpos_adr"]] = q0
         self.data.ctrl[self.idx["aids"]] = q0
         mujoco.mj_forward(self.model, self.data)
-        self._q_hist[:] = q0[None, :]
-        self._dq_hist[:] = 0.0
-        self._i_state[:] = 0.0
-        self._therm[:] = 0.0
+        self.core.reset()
+        self.core.q_buf[:] = q0[None, None, :]
+        self.core.dq_buf[:] = 0.0
+        q0_mot = q0.copy()
+        if self.vm.diff_global_ids is not None:
+            g0, g1 = self.vm.diff_global_ids
+            q0_mot[[g0, g1]] = self._thumb_T @ q0[[g0, g1]]
+        self.core.q_prev[0] = q0_mot
+        self.core.i_act.fill(0.0)
+        self.core.inited[0] = True
 
     def step_frame(
         self,
@@ -298,77 +310,42 @@ class LiveGreyBoxStepper:
         kd_cmd: float = 0.2,
         substeps: int = 10,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Advance `substeps * dt` (default 20 ms) with transport delay, 45° thumb diff, Back-EMF, and friction."""
+        """Advance `substeps * dt` with exact ring-buffered delay, 45° thumb diff, 4-quadrant Back-EMF, linkage, backlash & residual."""
         qadr = self.idx["qpos_adr"]
         dofs = self.idx["dof_adr"]
         aids = self.idx["aids"]
         vm = self.vm
-        T = np.asarray(self.config.thumb_T, dtype=np.float64)
-        diff_pair = vm.diff_global_ids
+        self.core.kp_cmd = float(kp_cmd)
+        self.core.kd_cmd = float(kd_cmd)
+        q_des_2d = np.asarray(q_cmd_policy, dtype=np.float64).reshape(1, DOF)
+        dq_des_2d = np.asarray(dq_cmd_policy, dtype=np.float64).reshape(1, DOF)
 
         for _ in range(max(1, int(substeps))):
-            self._q_hist = np.roll(self._q_hist, 1, axis=0)
-            self._dq_hist = np.roll(self._dq_hist, 1, axis=0)
-            self._q_hist[0] = q_cmd_policy
-            self._dq_hist[0] = dq_cmd_policy
+            q = self.data.qpos[qadr]
+            dq = self.data.qvel[dofs]
+            tau_act = self.core.step(q_des_2d, dq_des_2d, q[None, :], dq[None, :])[0]
 
-            rows = self._delay_steps
-            cols = np.arange(DOF)
-            qc = self._q_hist[rows, cols]
-            dqc = self._dq_hist[rows, cols]
-
-            q = self.data.qpos[qadr].copy()
-            dq = self.data.qvel[dofs].copy()
-
-            # Motor-space coordinates for 45-deg thumb differential
-            q_m = q.copy()
-            dq_m = dq.copy()
-            qc_m = qc.copy()
-            dqc_m = dqc.copy()
-            if diff_pair is not None:
-                g0, g1 = diff_pair
-                q_m[[g0, g1]] = T @ q[[g0, g1]]
-                dq_m[[g0, g1]] = T @ dq[[g0, g1]]
-                qc_m[[g0, g1]] = T @ qc[[g0, g1]]
-                dqc_m[[g0, g1]] = T @ dqc[[g0, g1]]
-
-            i_des = vm.i_bias + vm.c_p * kp_cmd * (qc_m - q_m) + vm.c_d * kd_cmd * (vm.vel_mult * dqc_m - dq_m)
-            i_cont_p = vm.i_max_pos * np.clip(vm.i_cont_ratio, 0.25, 1.0)
-            i_cont_n = vm.i_max_neg * np.clip(vm.i_cont_ratio, 0.25, 1.0)
-            lim_p = i_cont_p + (vm.i_max_pos - i_cont_p) * (1.0 - self._therm)
-            lim_n = i_cont_n + (vm.i_max_neg - i_cont_n) * (1.0 - self._therm)
-            emf_p = np.maximum(0.25 * lim_p, lim_p - vm.k_emf * np.maximum(0.0, dq_m))
-            emf_n = np.maximum(0.25 * lim_n, lim_n - vm.k_emf * np.maximum(0.0, -dq_m))
-            i_sat = np.clip(i_des, -emf_n, emf_p)
-            self._i_state += self._alpha_e * (i_sat - self._i_state)
-
-            over = np.maximum(0.0, np.abs(self._i_state) / np.maximum(i_cont_p, 1e-4) - 1.0)
-            alpha_th = self.dt / np.maximum(vm.tau_i2t_s, 0.05)
-            self._therm = np.clip(self._therm + alpha_th * (np.minimum(1.5, over * over) - 0.35 * self._therm), 0.0, 1.0)
-
-            s_dir = np.tanh(dq_m / np.maximum(vm.v_smooth, 1e-4))
-            tc_asym = 0.5 * (vm.tau_c_pos + vm.tau_c_neg) + 0.5 * (vm.tau_c_pos - vm.tau_c_neg) * s_dir
-            strib = vm.tau_strib * np.exp(-((dq_m / np.maximum(vm.v_strib, 1e-3)) ** 2))
-            tau_m = vm.k_t * self._i_state - vm.b_mech * dq_m - (tc_asym + strib + vm.mu_load * np.abs(vm.k_t * self._i_state)) * s_dir
-
-            tau_j = tau_m.copy()
-            i_out = self._i_state.copy()
-            if diff_pair is not None:
-                g0, g1 = diff_pair
-                tau_j[[g0, g1]] = T.T @ tau_m[[g0, g1]]
-                i_out[[g0, g1]] = T.T @ self._i_state[[g0, g1]]
-
-            # Subtract implicit backbone force (-imp_kp * q - imp_kd * dq) and inject true torque via ctrl
+            # IMEX quadratic silicone-skin flexion hardening + implicit PD backbone compensation
             q_over = np.maximum(0.0, q - vm.q_knee)
             tau_quad = -vm.k_quad * q_over * q_over
-            tau_imp_zero = -vm.imp_kp * q - vm.imp_kd * dq
-            self.data.ctrl[aids] = (tau_j + tau_quad + vm.imp_fric * np.tanh(dq / 0.05) - tau_imp_zero) / np.maximum(vm.imp_kp, 1e-6)
+            k_tan = np.where(q_over > 0.0, 2.0 * vm.k_quad * q_over, 0.0)
+            kp_eff = vm.imp_kp + k_tan
+            self.model.actuator_gainprm[aids, 0] = kp_eff
+            self.model.actuator_biasprm[aids, 1] = -kp_eff
+            self.data.ctrl[aids] = (
+                tau_act + tau_quad + vm.imp_fric * np.tanh(dq / 0.05) + kp_eff * q + vm.imp_kd * dq
+            ) / np.maximum(kp_eff, 1e-6)
             mujoco.mj_step(self.model, self.data)
+
+        i_out = self.core.i_act[0].copy()
+        if vm.diff_global_ids is not None:
+            g0, g1 = vm.diff_global_ids
+            i_out[[g0, g1]] = self._thumb_T.T @ i_out[[g0, g1]]
 
         return (
             self.data.qpos[qadr].copy(),
             self.data.qvel[dofs].copy(),
-            i_out.copy(),
+            i_out,
         )
 
 
@@ -433,6 +410,9 @@ class HardwareSessionWorker(QThread):
 
     def request_stop_live(self) -> None:
         self._cmd_q.put(("stop_live", {}))
+
+    def request_set_gains(self, kp: float, kd: float) -> None:
+        self._cmd_q.put(("set_gains", dict(kp=float(kp), kd=float(kd))))
 
     def request_estop(self, port: str | None, slave_id: int, serial: str | None) -> None:
         self._conn_params = dict(port=port, slave_id=int(slave_id), serial=serial)
@@ -633,6 +613,21 @@ class HardwareSessionWorker(QThread):
                 self._cmd_q.put(("connect_monitor", saved_params))
                 continue
 
+            if cmd == "set_gains":
+                if ctrl is not None:
+                    try:
+                        kp_n = float(payload.get("kp", 2.0))
+                        kd_n = float(payload.get("kd", 0.2))
+                        ctrl.set_gains(kp=kp_n, kd=kd_n)
+                        info = ctrl._device.info
+                        self.status_changed.emit(
+                            "live_control",
+                            f"闭环驱动中 · {info.get('serial', '')} (Kp={kp_n:.1f}, Kd={kd_n:.2f})",
+                        )
+                    except Exception as exc:
+                        self.log_msg.emit("warn", f"动态更新 MIT 增益失败：{exc}")
+                continue
+
             # 3. Periodic cyclic telemetry / closed-loop target streaming (~30 Hz UI update)
             now = time.monotonic()
             if ctrl is not None:
@@ -719,9 +714,18 @@ class Revo3QtMainWindow(QMainWindow):
 
         self.work_root = default_writable_work_root(work_root)
         cfg_file = Path(config_path).expanduser().resolve() if config_path else default_pretrained_json()
+        self._active_config_path: Path = cfg_file
         self.unified_cfg = UnifiedConfig.load(cfg_file)
         self.sim_stepper = LiveGreyBoxStepper(self.unified_cfg, dt=0.002)
         self.backend_state = GuiAppState(work_root=self.work_root)
+        self._handled_job_ids: set[str] = set()
+        self._last_tbl_update_t: float = 0.0
+        self._tbl_cache: list[list[str]] = [[""] * 7 for _ in range(DOF)]
+        self._brush_ok = QBrush(QColor("#34d399"))
+        self._brush_err = QBrush(QColor("#fb7185"))
+        self._brush_fault = QBrush(QColor("#f87171"))
+        self._brush_warn = QBrush(QColor("#fbbf24"))
+        self._brush_muted = QBrush(QColor("#94a3b8"))
 
         # Canonical 21-DoF vectors in `POLICY_JOINT_NAMES` order
         self.q_des_policy = np.zeros(DOF, dtype=np.float64)
@@ -772,6 +776,11 @@ class Revo3QtMainWindow(QMainWindow):
         self._tick_timer.setInterval(33)
         self._tick_timer.timeout.connect(self._on_ui_tick)
         self._tick_timer.start()
+
+        self._cleaned_up: bool = False
+        app_inst = QApplication.instance()
+        if app_inst is not None:
+            app_inst.aboutToQuit.connect(self._shutdown_resources)
 
         # Subscribe to background collect/fit subprocess events
         self._sse_queue = self.backend_state.subscribe()
@@ -959,12 +968,13 @@ class Revo3QtMainWindow(QMainWindow):
         main_split.addWidget(left_pane)
 
         # ---- RIGHT: 4-Tab Control & Diagnostics Console ----
-        right_tabs = QTabWidget()
-        right_tabs.addTab(self._build_tab_trajectory(), "1. 期望轨迹与真机控制")
-        right_tabs.addTab(self._build_tab_replay(), "2. 采数离线回放对比")
-        right_tabs.addTab(self._build_tab_diagnostics(), "3. 21关节实时诊断")
-        right_tabs.addTab(self._build_tab_sysid(), "4. 采数 / 辨识 / 导出")
-        main_split.addWidget(right_tabs)
+        self.right_tabs = QTabWidget()
+        self.right_tabs.addTab(self._build_tab_trajectory(), "1. 期望轨迹与真机控制")
+        self.right_tabs.addTab(self._build_tab_replay(), "2. 采数离线回放对比")
+        self.right_tabs.addTab(self._build_tab_diagnostics(), "3. 21关节实时诊断")
+        self.right_tabs.addTab(self._build_tab_sysid(), "4. 采数 / 辨识 / 导出")
+        self.right_tabs.currentChanged.connect(self._on_right_tab_changed)
+        main_split.addWidget(self.right_tabs)
         main_split.setSizes([940, 560])
 
     @staticmethod
@@ -1008,6 +1018,7 @@ class Revo3QtMainWindow(QMainWindow):
         self.spn_kp.setRange(0.2, 6.0)
         self.spn_kp.setSingleStep(0.2)
         self.spn_kp.setValue(2.0)
+        self.spn_kp.valueChanged.connect(self._on_live_gains_changed)
         gl.addWidget(self.spn_kp, 2, 1)
 
         gl.addWidget(QLabel("MIT Kd:"), 2, 2)
@@ -1015,6 +1026,7 @@ class Revo3QtMainWindow(QMainWindow):
         self.spn_kd.setRange(0.02, 1.50)
         self.spn_kd.setSingleStep(0.05)
         self.spn_kd.setValue(0.20)
+        self.spn_kd.valueChanged.connect(self._on_live_gains_changed)
         gl.addWidget(self.spn_kd, 2, 3)
 
         self.chk_passive_mirror = QCheckBox("只读监控时令期望姿态同步跟随真机 (被动镜像模式)")
@@ -1178,8 +1190,9 @@ class Revo3QtMainWindow(QMainWindow):
         self.tbl_joints.verticalHeader().setVisible(False)
         hdr = self.tbl_joints.horizontalHeader()
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        for col in (0, 2, 3, 4, 5, 6):
-            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        for col, px_w in ((0, 52), (2, 68), (3, 68), (4, 68), (5, 76), (6, 120)):
+            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
+            self.tbl_joints.setColumnWidth(col, px_w)
         for m_idx, jn in enumerate(SDK_JOINT_NAMES):
             short = jn.replace("right_", "").replace("_joint", "")
             self.tbl_joints.setItem(m_idx, 0, QTableWidgetItem(f"M{m_idx:02d}"))
@@ -1196,6 +1209,22 @@ class Revo3QtMainWindow(QMainWindow):
 
         grp_wf = QGroupBox("一键安全采数 · 三阶段混合辨识 · 多仿真器资产导出")
         wl = QVBoxLayout(grp_wf)
+
+        ds_row = QHBoxLayout()
+        ds_row.addWidget(QLabel("辨识数据集:"))
+        self.edt_fit_dataset = QLineEdit(str(default_dataset_path()))
+        self.edt_fit_dataset.setPlaceholderText("manifest.json 采数目录 / feedback.npz / .npz 数据集")
+        ds_row.addWidget(self.edt_fit_dataset, 1)
+        btn_pick_ds = QPushButton("浏览...")
+        btn_pick_ds.clicked.connect(self._on_browse_fit_dataset)
+        ds_row.addWidget(btn_pick_ds)
+        wl.addLayout(ds_row)
+
+        self.lbl_active_model = QLabel(f"当前活跃灰盒模型: {self._active_config_path.name} (serial={self.unified_cfg.serial_number})")
+        self.lbl_active_model.setStyleSheet("color: #38bdf8; font-size: 11px;")
+        self.lbl_active_model.setWordWrap(True)
+        wl.addWidget(self.lbl_active_model)
+
         r1 = QHBoxLayout()
         btn_dry = QPushButton("① 采数 Dry-Run 碰撞/限位预检")
         btn_dry.clicked.connect(lambda: self._start_cli_collect(live=False))
@@ -1275,7 +1304,26 @@ class Revo3QtMainWindow(QMainWindow):
         self.viewport.view_mode = str(self.cmb_view_mode.currentData())
         self.viewport.show_trails = self.chk_trails.isChecked()
         self.viewport.thermal_tint = self.chk_thermal.isChecked()
+        self.viewport.mark_dirty()
         self.viewport.update()
+
+    def _on_right_tab_changed(self, idx: int) -> None:
+        if idx == 2:
+            self._refresh_diagnostics_table(force=True)
+
+    def _on_live_gains_changed(self) -> None:
+        if self._hw_state == "live_control":
+            self.hw_worker.request_set_gains(float(self.spn_kp.value()), float(self.spn_kd.value()))
+
+    def _on_browse_fit_dataset(self) -> None:
+        fp, _ = QFileDialog.getOpenFileName(
+            self,
+            "选择辨识数据集 (manifest.json / feedback.npz / .npz)",
+            str(self.work_root),
+            "REVO3 Datasets (*.npz *.json)",
+        )
+        if fp:
+            self._load_replay_path(Path(fp))
 
     def _on_plot_joint_changed(self) -> None:
         m_idx = int(self.cmb_plot_joint.currentData() or 0)
@@ -1566,11 +1614,26 @@ class Revo3QtMainWindow(QMainWindow):
             effort_policy=eff_sdk[:, _SDK_TO_POL].copy(),
         )
 
+    def _resolve_fit_dataset_target(self, path: Path) -> Path:
+        p = path.expanduser().resolve()
+        if p.is_file():
+            if p.name == "manifest.json":
+                return p.parent
+            if p.name in ("feedback.npz", "raw_pace_order.npz"):
+                if (p.parent.parent / "manifest.json").is_file():
+                    return p.parent.parent
+                return p.parent
+            if is_bundled_npz_dataset(p):
+                return p
+        return p
+
     def _load_replay_path(self, path: Path, *, silent: bool = False) -> None:
         try:
             segs: dict[str, dict[str, Any]] = {}
             if path.is_dir() and (path / "manifest.json").is_file():
                 path = path / "manifest.json"
+            elif path.is_dir() and (path / "feedback.npz").is_file():
+                path = path / "feedback.npz"
             if path.name == "manifest.json":
                 raw = json.loads(path.read_text(encoding="utf-8"))
                 for cap in raw.get("captures", []):
@@ -1579,9 +1642,7 @@ class Revo3QtMainWindow(QMainWindow):
                         cid = str(cap.get("id", fb.parent.name))
                         segs[cid] = self._load_single_feedback_npz(fb, cid)
             elif path.suffix == ".npz":
-                with np.load(str(path), allow_pickle=True) as z:
-                    keys = set(z.files)
-                if "meta_json" in keys:
+                if is_bundled_npz_dataset(path):
                     _, raw_segs = load_npz_dataset(path)
                     split_segs = ensure_disjoint_holdout_splits(raw_segs)
                     for sname, s in split_segs.items():
@@ -1602,6 +1663,11 @@ class Revo3QtMainWindow(QMainWindow):
                     segs[path.stem] = self._load_single_feedback_npz(path, path.stem)
             if not segs:
                 raise ValueError(f"未在 {path} 中解析到有效轨迹帧")
+
+            fit_target = str(self._resolve_fit_dataset_target(path))
+            self.backend_state.last_dataset = fit_target
+            if hasattr(self, "edt_fit_dataset"):
+                self.edt_fit_dataset.setText(fit_target)
 
             self._replay_segments = segs
             self.lbl_replay_path.setText(f"已载入: {path} (共 {len(segs)} 段轨迹)")
@@ -1720,19 +1786,47 @@ class Revo3QtMainWindow(QMainWindow):
             cmd.extend(["--serial", serial])
         if live:
             cmd.extend(["--run", "--recover-stop"])
+        def _on_collect_done(_job: dict) -> dict:
+            if live and (out_dir / "manifest.json").is_file():
+                self.backend_state.last_dataset = str(out_dir)
+                return dict(dry_run=False, dataset=str(out_dir))
+            return dict(dry_run=True, out_dir=str(out_dir))
+
         try:
-            self.backend_state.start_subprocess_job("collect", cmd, meta=dict(run=live, out=str(out_dir)))
+            self.backend_state.start_subprocess_job(
+                "collect", cmd, meta=dict(run=live, out=str(out_dir)), on_done=_on_collect_done
+            )
         except Exception as exc:
             QMessageBox.warning(self, "任务启动失败", str(exc))
 
+    def _reload_active_config(self, cfg_file: Path) -> None:
+        cfg_file = Path(cfg_file).expanduser().resolve()
+        self.unified_cfg = UnifiedConfig.load(cfg_file)
+        self._active_config_path = cfg_file
+        self.sim_stepper = LiveGreyBoxStepper(self.unified_cfg, dt=0.002)
+        self.sim_stepper.reset(self.q_real_policy)
+        self.lbl_active_model.setText(
+            f"当前活跃灰盒模型: {cfg_file.parent.name}/{cfg_file.name} (serial={self.unified_cfg.serial_number})"
+        )
+
     def _start_cli_fit(self) -> None:
-        ds = self.backend_state.last_dataset or str(default_dataset_path())
+        ds = (self.edt_fit_dataset.text().strip() if hasattr(self, "edt_fit_dataset") else "") or self.backend_state.last_dataset or str(default_dataset_path())
+        self.backend_state.last_dataset = ds
         out_dir = self.work_root / "outputs" / f"revo3_fit_{time.strftime('%Y%m%d_%H%M%S')}"
         cmd = build_internal_module_cmd(
             "revo3_unified", "fit", "--dataset", ds, "--out", str(out_dir), "--standalone", unbuffered=True
         )
+
+        def _on_fit_done(_job: dict) -> dict:
+            self.backend_state.last_fit_out = str(out_dir)
+            self.backend_state.last_export_out = str(out_dir)
+            cfg_p = out_dir / "revo3_right_unified.json"
+            return dict(out_dir=str(out_dir), config_json=str(cfg_p) if cfg_p.is_file() else "")
+
         try:
-            self.backend_state.start_subprocess_job("fit", cmd, meta=dict(dataset=ds, out=str(out_dir)))
+            self.backend_state.start_subprocess_job(
+                "fit", cmd, meta=dict(dataset=ds, out=str(out_dir)), on_done=_on_fit_done
+            )
         except Exception as exc:
             QMessageBox.warning(self, "辨识启动失败", str(exc))
 
@@ -1817,41 +1911,100 @@ class Revo3QtMainWindow(QMainWindow):
                     elif "status" in obj and "progress" in obj:
                         self.prg_job.setValue(int(round(float(obj.get("progress", 0.0)))))
                         self.lbl_job_stage.setText(f"后台任务 ({obj.get('kind')}): {obj.get('stage')}")
+                        jid = str(obj.get("id") or "")
+                        if obj.get("status") == "succeeded" and jid and jid not in self._handled_job_ids:
+                            self._handled_job_ids.add(jid)
+                            res_d = obj.get("result") or {}
+                            if obj.get("kind") == "collect" and res_d.get("dataset"):
+                                ds_new = Path(str(res_d["dataset"]))
+                                if ds_new.exists():
+                                    self._load_replay_path(ds_new, silent=True)
+                                    self._append_log("ok", f"[实采已同步] 已自动切换辨识数据集与三维回放至 -> {ds_new}")
+                            elif obj.get("kind") == "fit" and res_d.get("config_json"):
+                                cfg_new = Path(str(res_d["config_json"]))
+                                if cfg_new.is_file():
+                                    try:
+                                        self._reload_active_config(cfg_new)
+                                        self._append_log("ok", f"[辨识模型已生效] 三维灰盒仿真与一键导出已切换至新模型 -> {cfg_new}")
+                                    except Exception as exc:
+                                        self._append_log("warn", f"加载新辨识模型失败：{exc}")
 
-        # 3. Refresh 21-joint diagnostics table
+        # 3. Refresh 21-joint diagnostics table only when Tab 3 is active (10 Hz throttled + string-diff cached)
+        if self.right_tabs.currentIndex() == 2:
+            self._refresh_diagnostics_table(force=False)
+
+    def _refresh_diagnostics_table(self, *, force: bool = False) -> None:
+        now = time.perf_counter()
+        if not force and (now - self._last_tbl_update_t < 0.095):
+            return
+        self._last_tbl_update_t = now
+
         q_des_sdk_deg = np.rad2deg(self.q_des_policy[_POL_TO_SDK])
         q_real_sdk_deg = np.rad2deg(self.q_real_policy[_POL_TO_SDK])
         eff_sdk_ma = self.effort_policy[_POL_TO_SDK] * 1000.0
-        for m_idx in range(DOF):
-            qd = float(q_des_sdk_deg[m_idx])
-            qr = float(q_real_sdk_deg[m_idx])
-            err = qd - qr
-            ma = float(eff_sdk_ma[m_idx])
-            lo, hi = self.limits_deg_sdk[m_idx]
-            fault = int(self.motor_faults_sdk[m_idx])
-            self.tbl_joints.item(m_idx, 2).setText(f"{qd:+6.1f}")
-            self.tbl_joints.item(m_idx, 3).setText(f"{qr:+6.1f}")
-            err_item = self.tbl_joints.item(m_idx, 4)
-            err_item.setText(f"{err:+6.2f}")
-            err_item.setForeground(QColor("#fb7185") if abs(err) > 6.0 else QColor("#34d399"))
-            self.tbl_joints.item(m_idx, 5).setText(f"{ma:+6.0f}")
-            st_item = self.tbl_joints.item(m_idx, 6)
-            if fault:
-                st_item.setText(f"FAULT 0x{fault:02X}")
-                st_item.setForeground(QColor("#f87171"))
-            elif qr < lo - 1.5 or qr > hi + 1.5:
-                st_item.setText(f"超限 [{lo:.0f},{hi:.0f}]")
-                st_item.setForeground(QColor("#fbbf24"))
-            else:
-                st_item.setText(f"OK [{lo:.0f}..{hi:.0f}°]")
-                st_item.setForeground(QColor("#94a3b8"))
 
-    def closeEvent(self, event) -> None:  # noqa: N802
+        self.tbl_joints.setUpdatesEnabled(False)
+        try:
+            for m_idx in range(DOF):
+                row_c = self._tbl_cache[m_idx]
+                qd = float(q_des_sdk_deg[m_idx])
+                qr = float(q_real_sdk_deg[m_idx])
+                err = qd - qr
+                ma = float(eff_sdk_ma[m_idx])
+                lo, hi = self.limits_deg_sdk[m_idx]
+                fault = int(self.motor_faults_sdk[m_idx])
+
+                s_qd = f"{qd:+6.1f}"
+                if row_c[2] != s_qd:
+                    row_c[2] = s_qd
+                    self.tbl_joints.item(m_idx, 2).setText(s_qd)
+
+                s_qr = f"{qr:+6.1f}"
+                if row_c[3] != s_qr:
+                    row_c[3] = s_qr
+                    self.tbl_joints.item(m_idx, 3).setText(s_qr)
+
+                s_err = f"{err:+6.2f}"
+                if row_c[4] != s_err:
+                    row_c[4] = s_err
+                    err_item = self.tbl_joints.item(m_idx, 4)
+                    err_item.setText(s_err)
+                    err_item.setForeground(self._brush_err if abs(err) > 6.0 else self._brush_ok)
+
+                s_ma = f"{ma:+6.0f}"
+                if row_c[5] != s_ma:
+                    row_c[5] = s_ma
+                    self.tbl_joints.item(m_idx, 5).setText(s_ma)
+
+                if fault:
+                    s_st = f"FAULT 0x{fault:02X}"
+                    b_st = self._brush_fault
+                elif qr < lo - 1.5 or qr > hi + 1.5:
+                    s_st = f"超限 [{lo:.0f},{hi:.0f}]"
+                    b_st = self._brush_warn
+                else:
+                    s_st = f"OK [{lo:.0f}..{hi:.0f}°]"
+                    b_st = self._brush_muted
+                if row_c[6] != s_st:
+                    row_c[6] = s_st
+                    st_item = self.tbl_joints.item(m_idx, 6)
+                    st_item.setText(s_st)
+                    st_item.setForeground(b_st)
+        finally:
+            self.tbl_joints.setUpdatesEnabled(True)
+
+    def _shutdown_resources(self) -> None:
+        if self._cleaned_up:
+            return
+        self._cleaned_up = True
         self._tick_timer.stop()
         self.backend_state.unsubscribe(self._sse_queue)
         self.backend_state.stop_active_job()
         self.hw_worker.shutdown()
         self.viewport.close_gl()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._shutdown_resources()
         super().closeEvent(event)
 
 

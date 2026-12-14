@@ -27,7 +27,7 @@ import numpy as np
 from ._c_kernel import get_unified_c_lib
 from .collector import collect_campaign, verify_plans_dry_run
 from .constants import DOF, FINGER_ORDER
-from .data import ensure_disjoint_holdout_splits, load_manifest_dataset, load_npz_dataset, summarize_split_metrics
+from .data import ensure_disjoint_holdout_splits, is_bundled_npz_dataset, load_manifest_dataset, load_npz_dataset, summarize_split_metrics
 from .dynamics import UnifiedConfig, UnifiedPosteriorDR, UnifiedRevo3Model
 from .exporter import evaluate_native_xml_on_segments, export_all_assets, export_mujoco_xml
 from .fitter import evaluate_config_on_segments, run_fit_pipeline
@@ -172,7 +172,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
     ds_path = default_dataset_path() if args.dataset is None else Path(args.dataset).expanduser().resolve()
     cfg = UnifiedConfig.load(cfg_path)
 
-    if ds_path.is_file() and ds_path.suffix == ".npz":
+    if is_bundled_npz_dataset(ds_path):
         _, raw = load_npz_dataset(ds_path)
         segs = ensure_disjoint_holdout_splits(raw)
         groups = {

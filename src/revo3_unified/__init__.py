@@ -22,7 +22,7 @@ from .constants import (
     THUMB_DIFF_PAIR,
     motor_family_kt_prior,
 )
-from .data import load_combined_datasets
+from .data import is_bundled_npz_dataset, load_combined_datasets
 from .dynamics import UnifiedConfig, UnifiedJointParams, UnifiedPosteriorDR, UnifiedRevo3Model, zoh_interval_average
 from .exporter import (
     compute_isaaclab_si_params,
@@ -46,7 +46,7 @@ from .paths import (
     repo_root,
 )
 
-__version__ = "1.3.1"
+__version__ = "1.3.2"
 
 __all__ = [
     "DEFAULT_GRAVITY",
