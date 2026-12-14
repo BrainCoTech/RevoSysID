@@ -146,9 +146,11 @@ def test_qt_gui_3d_dual_pose_rendering_and_replay(monkeypatch: pytest.MonkeyPatc
     from PySide6.QtWidgets import QApplication
     from revo3_unified.qt_gui import Revo3QtMainWindow, run_qt_self_test
 
+    from revo3_unified import __version__
+
     snap = tmp_path / "qt_dual_pose.png"
     res = run_qt_self_test(snap)
-    assert res["version"] == "1.3.0"
+    assert res["version"] == __version__
     assert snap.is_file() and snap.stat().st_size > 2000
     if res["gl_rendered"]:
         assert res["ok"] is True

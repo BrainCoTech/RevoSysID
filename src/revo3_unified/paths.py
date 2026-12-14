@@ -41,6 +41,25 @@ def user_cache_dir(app_name: str = "revo3-unified-sysid") -> Path:
     return out
 
 
+def default_writable_work_root(explicit: Path | str | None = None) -> Path:
+    """Return a writable workspace directory for captures/outputs/screenshots (AppImage & Program Files safe)."""
+    if explicit is not None:
+        p = Path(explicit).expanduser().resolve()
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+    cwd = Path.cwd().resolve()
+    cwd_s = cwd.as_posix()
+    if (
+        cwd == Path("/")
+        or cwd_s.startswith("/tmp/.mount_")
+        or not os.access(cwd, os.W_OK)
+    ):
+        fb = (Path.home() / "RevoSysID_Workspace").resolve()
+        fb.mkdir(parents=True, exist_ok=True)
+        return fb
+    return cwd
+
+
 def build_internal_module_cmd(module_name: str, *args: str, unbuffered: bool = False) -> list[str]:
     """Build a subprocess command to invoke an internal Python module in both normal and PyInstaller-frozen modes."""
     if getattr(sys, "frozen", False):

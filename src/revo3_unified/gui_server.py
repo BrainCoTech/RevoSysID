@@ -46,6 +46,7 @@ from .paths import (
     default_pretrained_dir,
     default_pretrained_json,
     default_usd_path,
+    default_writable_work_root,
     default_xml_path,
     package_dir,
     repo_root,
@@ -209,7 +210,7 @@ class GuiAppState:
     """Thread-safe backend coordinator for the REVO3 Unified Web GUI."""
 
     def __init__(self, work_root: Path | None = None) -> None:
-        self.work_root = (Path.cwd() if work_root is None else Path(work_root)).expanduser().resolve()
+        self.work_root = default_writable_work_root(work_root)
         self._lock = threading.Lock()
         self._serial_lock = threading.Lock()
         self._subscribers: list[queue.Queue[str]] = []

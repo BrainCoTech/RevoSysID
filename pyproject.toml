@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "revo3-unified-sysid"
-version = "1.3.0"
+version = "1.3.1"
 description = "Unified 21-DoF Electro-Mechanical Grey-Box & 45-deg Differential System Identification for BrainCo REVO3 Ultra21 (MuJoCo + Isaac Lab + Laplace Posterior DR)"
 readme = "README.md"
 license = { text = "MIT" }

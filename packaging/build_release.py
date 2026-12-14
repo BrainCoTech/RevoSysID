@@ -20,11 +20,14 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.request
 import zipfile
+import zlib
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
@@ -54,7 +57,176 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def build_standalone_release(*, out_dir: Path, skip_smoke_test: bool = False) -> Path:
+def _write_app_icon_png(out_png: Path, size: int = 256) -> None:
+    """Generate a crisp 256x256 RGBA PNG app icon using pure stdlib (`zlib` + `struct`)."""
+    rows = bytearray()
+    cx = cy = (size - 1) * 0.5
+    half = size * 0.44
+    rad = size * 0.14
+    for y in range(size):
+        rows.append(0)  # PNG filter type 0
+        dy = max(0.0, abs(y - cy) - (half - rad))
+        for x in range(size):
+            dx = max(0.0, abs(x - cx) - (half - rad))
+            dist = (dx * dx + dy * dy) ** 0.5
+            if dist > rad + 1.0:
+                rows.extend((0, 0, 0, 0))
+                continue
+            alpha = 255 if dist <= rad - 0.5 else int(max(0.0, min(1.0, rad + 0.8 - dist)) * 255)
+            border = rad - 4.5 <= dist <= rad or (abs(x - cx) >= half - 5.0 and dy == 0.0) or (abs(y - cy) >= half - 5.0 and dx == 0.0)
+            # Stylized dual-pose emblem (cyan desired arc + emerald feedback core)
+            rx = (x - cx) / (size * 0.28)
+            ry = (y - cy) / (size * 0.28)
+            r2 = rx * rx + ry * ry
+            if border:
+                r, g, b = 56, 189, 248
+            elif 0.52 <= r2 <= 0.88 and rx > -0.35:
+                r, g, b = 34, 211, 238
+            elif r2 <= 0.34:
+                r, g, b = 52, 211, 153
+            else:
+                t = y / max(1, size - 1)
+                r = int(13 + 8 * t)
+                g = int(20 + 14 * t)
+                b = int(38 + 20 * t)
+            rows.extend((r, g, b, alpha))
+
+    def _chunk(tag: bytes, payload: bytes) -> bytes:
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", zlib.crc32(tag + payload) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + _chunk(b"IEND", b"")
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    out_png.write_bytes(png)
+
+
+def _ensure_appimagetool() -> Path:
+    """Locate or download official static `appimagetool` for Linux AppImage packaging."""
+    env_tool = os.environ.get("APPIMAGETOOL")
+    if env_tool and Path(env_tool).is_file():
+        return Path(env_tool).resolve()
+    which_tool = shutil.which("appimagetool")
+    if which_tool:
+        return Path(which_tool).resolve()
+
+    mach = platform.machine().lower()
+    arch = "x86_64" if mach in ("x86_64", "amd64") else ("aarch64" if mach in ("aarch64", "arm64") else mach)
+    cache_dir = Path.home() / ".cache" / "revo3-build-tools"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    tool_path = cache_dir / f"appimagetool-{arch}.AppImage"
+    if not tool_path.is_file():
+        url = f"https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-{arch}.AppImage"
+        print(f"  Downloading {url} ...", flush=True)
+        tmp_dl = tool_path.with_suffix(".tmp")
+        urllib.request.urlretrieve(url, str(tmp_dl))
+        tmp_dl.chmod(0o755)
+        os.replace(tmp_dl, tool_path)
+    tool_path.chmod(0o755)
+    return tool_path
+
+
+def _copy_or_hardlink(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+
+
+def _build_linux_appimage(
+    *,
+    stage_root: Path,
+    out_dir: Path,
+    pkg_name: str,
+    clean_env: dict[str, str],
+    skip_smoke_test: bool,
+) -> Path:
+    """Package `stage_root/bin` into a single-file Type-2 `.AppImage` and smoke-test it."""
+    appdir = out_dir / "_RevoSysID.AppDir"
+    if appdir.exists():
+        shutil.rmtree(appdir)
+    (appdir / "usr" / "share" / "applications").mkdir(parents=True)
+    (appdir / "usr" / "share" / "icons" / "hicolor" / "256x256" / "apps").mkdir(parents=True)
+
+    shutil.copytree(stage_root / "bin", appdir / "usr" / "bin", symlinks=True, copy_function=_copy_or_hardlink)
+
+    apprun = appdir / "AppRun"
+    apprun.write_text(
+        '#!/usr/bin/env bash\n'
+        'set -euo pipefail\n'
+        'HERE="$(dirname "$(readlink -f "${0}")")"\n'
+        'export APPDIR="${HERE}"\n'
+        'exec "${HERE}/usr/bin/RevoSysID-Qt" "$@"\n',
+        encoding="utf-8",
+    )
+    apprun.chmod(0o755)
+
+    desktop_text = (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=BrainCo REVO3 SysID 3D Workbench\n"
+        "GenericName=Dexterous Hand Connectivity & 3D Visualizer\n"
+        "Comment=BrainCo REVO3 Ultra21 RS-485 Connectivity, 3D Desired/Feedback Visualizer & SysID\n"
+        "Exec=RevoSysID-Qt\n"
+        "Icon=revo3-sysid\n"
+        "Terminal=false\n"
+        "Categories=Science;Robotics;Engineering;\n"
+        "StartupWMClass=RevoSysID-Qt\n"
+    )
+    (appdir / "revo3-sysid.desktop").write_text(desktop_text, encoding="utf-8")
+    (appdir / "usr" / "share" / "applications" / "revo3-sysid.desktop").write_text(desktop_text, encoding="utf-8")
+
+    icon_root = appdir / "revo3-sysid.png"
+    _write_app_icon_png(icon_root, size=256)
+    shutil.copy2(icon_root, appdir / ".DirIcon")
+    shutil.copy2(icon_root, appdir / "usr" / "share" / "icons" / "hicolor" / "256x256" / "apps" / "revo3-sysid.png")
+
+    appimage_path = out_dir / f"{pkg_name}.AppImage"
+    if appimage_path.exists():
+        appimage_path.unlink()
+
+    tool = _ensure_appimagetool()
+    mach = platform.machine().lower()
+    arch = "x86_64" if mach in ("x86_64", "amd64") else ("aarch64" if mach in ("aarch64", "arm64") else mach)
+    ai_env = os.environ.copy()
+    ai_env["ARCH"] = arch
+    ai_env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
+    ai_env["VERSION"] = __version__
+
+    subprocess.run(
+        [str(tool), "--no-appstream", str(appdir), str(appimage_path)],
+        cwd=str(out_dir),
+        env=ai_env,
+        check=True,
+    )
+    appimage_path.chmod(0o755)
+    shutil.rmtree(appdir, ignore_errors=True)
+
+    sha = _sha256_file(appimage_path)
+    Path(f"{appimage_path}.sha256").write_text(f"{sha}  {appimage_path.name}\n", encoding="utf-8")
+
+    if not skip_smoke_test:
+        print(f"  Smoke-testing Linux AppImage: {appimage_path.name} ...", flush=True)
+        run_env = dict(clean_env, APPIMAGE_EXTRACT_AND_RUN="1")
+        with tempfile.TemporaryDirectory() as td:
+            p_ai = subprocess.run(
+                [str(appimage_path), "--self-test"],
+                cwd=td,
+                env=run_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+            )
+            if p_ai.returncode != 0:
+                raise RuntimeError(f"AppImage --self-test failed:\nSTDOUT:\n{p_ai.stdout}\nSTDERR:\n{p_ai.stderr}")
+            ai_info = json.loads(p_ai.stdout.strip().splitlines()[-1])
+            print(f"  AppImage 3D self-test: {ai_info}", flush=True)
+
+    return appimage_path
+
+
+def build_standalone_release(*, out_dir: Path, skip_smoke_test: bool = False, keep_stage: bool = False) -> Path:
     out_dir = out_dir.expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     tag = _platform_tag()
@@ -229,14 +401,15 @@ def build_standalone_release(*, out_dir: Path, skip_smoke_test: bool = False) ->
         frozen_exe = stage_root / "bin" / "RevoSysID-Qt"
 
     # 4. Smoke-test frozen binary outside virtualenv
+    clean_env = os.environ.copy()
+    clean_env.pop("PYTHONPATH", None)
+    clean_env.pop("PYTHONHOME", None)
+    clean_env["QT_QPA_PLATFORM"] = "offscreen"
+    clean_env["PYTHONUTF8"] = "1"
+    clean_env["PYTHONIOENCODING"] = "utf-8"
+
     if not skip_smoke_test:
         print(f"[3/5] Smoke-testing standalone executable: {frozen_exe} ...", flush=True)
-        clean_env = os.environ.copy()
-        clean_env.pop("PYTHONPATH", None)
-        clean_env.pop("PYTHONHOME", None)
-        clean_env["QT_QPA_PLATFORM"] = "offscreen"
-        clean_env["PYTHONUTF8"] = "1"
-        clean_env["PYTHONIOENCODING"] = "utf-8"
 
         with tempfile.TemporaryDirectory() as td:
             p_demo = subprocess.run(
@@ -305,13 +478,28 @@ def build_standalone_release(*, out_dir: Path, skip_smoke_test: bool = False) ->
     sha_file = Path(f"{archive_path}.sha256")
     sha_file.write_text(f"{sha}  {archive_path.name}\n", encoding="utf-8")
 
-    # Clean temporary PyInstaller build trees
-    for d in (build_work, pyi_dist):
+    appimage_path: Path | None = None
+    if sys.platform.startswith("linux"):
+        print("[4b/5] Building single-file Linux AppImage ...", flush=True)
+        appimage_path = _build_linux_appimage(
+            stage_root=stage_root,
+            out_dir=out_dir,
+            pkg_name=pkg_name,
+            clean_env=clean_env,
+            skip_smoke_test=skip_smoke_test,
+        )
+
+    # Clean temporary PyInstaller build trees (and staging folder unless --keep-stage is requested)
+    for d in (build_work, pyi_dist, *([] if keep_stage else [stage_root])):
         if d.exists():
             shutil.rmtree(d, ignore_errors=True)
 
     size_mb = archive_path.stat().st_size / (1024 * 1024)
-    print(f"[5/5] Release ready: {archive_path} ({size_mb:.1f} MB) | sha256={sha[:16]}...", flush=True)
+    msg = f"[5/5] Release ready: {archive_path} ({size_mb:.1f} MB) | sha256={sha[:16]}..."
+    if appimage_path is not None and appimage_path.is_file():
+        ai_mb = appimage_path.stat().st_size / (1024 * 1024)
+        msg += f"\n      AppImage ready: {appimage_path} ({ai_mb:.1f} MB)"
+    print(msg, flush=True)
     return archive_path
 
 
@@ -319,8 +507,13 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Build standalone REVO3-Unified-SysID desktop release")
     ap.add_argument("--out-dir", default=str(REPO_ROOT / "dist"))
     ap.add_argument("--skip-smoke-test", action="store_true")
+    ap.add_argument("--keep-stage", action="store_true", help="Retain uncompressed staging directory")
     args = ap.parse_args()
-    build_standalone_release(out_dir=Path(args.out_dir), skip_smoke_test=args.skip_smoke_test)
+    build_standalone_release(
+        out_dir=Path(args.out_dir),
+        skip_smoke_test=args.skip_smoke_test,
+        keep_stage=args.keep_stage,
+    )
     return 0
 
 

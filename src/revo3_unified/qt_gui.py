@@ -68,6 +68,7 @@ from .paths import (
     default_dataset_path,
     default_plans_dir,
     default_pretrained_json,
+    default_writable_work_root,
     default_xml_path,
 )
 from .qt_renderer import MuJoCoDualHandViewport, RealtimeWaveformWidget, ensure_mujoco_gl_env
@@ -716,7 +717,7 @@ class Revo3QtMainWindow(QMainWindow):
         self.resize(1520, 920)
         self.setStyleSheet(_DARK_QSS)
 
-        self.work_root = (Path.cwd() if work_root is None else Path(work_root)).expanduser().resolve()
+        self.work_root = default_writable_work_root(work_root)
         cfg_file = Path(config_path).expanduser().resolve() if config_path else default_pretrained_json()
         self.unified_cfg = UnifiedConfig.load(cfg_file)
         self.sim_stepper = LiveGreyBoxStepper(self.unified_cfg, dt=0.002)

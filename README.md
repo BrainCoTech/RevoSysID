@@ -1,7 +1,7 @@
-# BrainCo REVO3 Ultra21 系统辨识、三维连通与仿真资产套件（Ubuntu & Windows 版 v1.3.0）
+# BrainCo REVO3 Ultra21 系统辨识、三维连通与仿真资产套件（Ubuntu AppImage / tar.gz & Windows 版 v1.3.1）
 
 > 面向 **Ubuntu 22.04 / 24.04（x86_64 / aarch64）** 与 **Windows 10 / 11（x64）** 的跨平台一体化交付套件。
-> 基于 BrainCo 官方 `RevoSysID v1.3.0` 统一电-机灰盒内核构建，集成 **PySide6 原生桌面端三维双姿态（期望轨迹 + 真机反馈）工作台**、**5 步中文 Web 引导上位机**、**RS-485 5Mbps 连通监控与强制急停回读链路**、**预编译多核 C 加速辨识引擎（Ubuntu `.so` / Windows `.dll`）**、**独立预标定 MuJoCo / Isaac Lab / OpenUSD 资产**与 **拉普拉斯后验域随机化（Posterior DR）**。
+> 基于 BrainCo 官方 `RevoSysID v1.3.1` 统一电-机灰盒内核构建，集成 **PySide6 原生桌面端三维双姿态（期望轨迹 + 真机反馈）工作台**、**5 步中文 Web 引导上位机**、**RS-485 5Mbps 连通监控与强制急停回读链路**、**预编译多核 C 加速辨识引擎（Ubuntu `.so` / Windows `.dll`）**、**独立预标定 MuJoCo / Isaac Lab / OpenUSD 资产**与 **拉普拉斯后验域随机化（Posterior DR）**。
 
 ---
 
@@ -9,7 +9,7 @@
 
 | 你的目标 | 推荐路径 | Ubuntu 执行 | Windows 执行 |
 | :--- | :--- | :--- | :--- |
-| **免安装直接打开三维连通与双姿态可视化工作台** | **路径 O：独立桌面发行包** | 解压 `RevoSysID-Ubuntu-*.tar.gz` → `./RevoSysID-Qt` | 解压 `RevoSysID-Windows-*.zip` → 双击 `RevoSysID-Qt.bat` |
+| **免安装直接打开三维连通与双姿态可视化工作台** | **路径 O：独立桌面发行包** | 直接运行单文件 `chmod +x RevoSysID-*.AppImage && ./RevoSysID-*.AppImage`（或解压 `.tar.gz` → `./RevoSysID-Qt`） | 解压 `RevoSysID-Windows-*.zip` → 双击 `RevoSysID-Qt.bat` |
 | **只想直接跑 MuJoCo / Isaac Lab 仿真或 RL 训练（无真机）** | **路径 A：直接拷贝独立资产** | 直接拷贝 [`ready_to_use_assets/`](./ready_to_use_assets/) 即可，无需安装 | 直接拷贝 [`ready_to_use_assets/`](./ready_to_use_assets/) 即可，无需安装 |
 | **源码环境连接真机：三维实时监控 / 闭环轨迹跟踪 / 采数回放** | **路径 B：PySide6 原生桌面端** | `./install.sh --with-hardware` → `./start_qt_gui.sh` | `install.bat --with-hardware` → `start_qt_gui.bat` |
 | **给手里的 REVO3 重新做 50Hz 安全采数与三阶段辨识** | **路径 C：Web 向导或 CLI** | `./start_gui.sh` 或 `revo3-unified fit ...` | `start_gui.bat` 或 `revo3-unified fit ...` |
