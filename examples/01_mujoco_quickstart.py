@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import math
 from pathlib import Path
+import sys
 import time
 
 import mujoco
@@ -17,6 +18,8 @@ import numpy as np
 
 
 def main() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="REVO3 Ultra21 原生 MuJoCo 快速上手示例")
     parser.add_argument(
         "--xml",

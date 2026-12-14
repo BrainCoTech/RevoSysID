@@ -97,6 +97,9 @@ async def _do_recover(port: str | None, slave_id: int, serial: str | None) -> di
 
 
 def main(argv: list[str] | None = None) -> int:
+    for _s in (sys.stdout, sys.stderr):
+        if hasattr(_s, "reconfigure"):
+            _s.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(prog="revo3_unified._hw_worker")
     ap.add_argument("action", choices=("scan", "status", "estop", "recover"))
     ap.add_argument("--port", default=None)

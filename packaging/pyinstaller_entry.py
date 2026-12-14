@@ -9,12 +9,20 @@ Supports:
 from __future__ import annotations
 
 import multiprocessing
+import os
 import runpy
 import sys
 
 
 def _main() -> int:
     multiprocessing.freeze_support()
+    for _s in (sys.stdout, sys.stderr):
+        if hasattr(_s, "reconfigure"):
+            _s.reconfigure(encoding="utf-8", errors="replace")
+    if sys.platform.startswith("linux") and not os.environ.get("MUJOCO_GL"):
+        qpa = os.environ.get("QT_QPA_PLATFORM", "").strip().lower()
+        if qpa in ("offscreen", "minimal") or (not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY")):
+            os.environ["MUJOCO_GL"] = "egl"
     args = sys.argv[1:]
     if len(args) >= 2 and args[0] == "--internal-mod":
         mod_name = args[1]

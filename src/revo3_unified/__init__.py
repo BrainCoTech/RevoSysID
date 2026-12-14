@@ -1,6 +1,14 @@
 """Revo3-Unified-SysID: Optimal Fusion of Revo3-PACE++ and revo3-sysid for BrainCo REVO3 Ultra21."""
 from __future__ import annotations
 
+import os
+import sys
+
+if sys.platform.startswith("linux") and not os.environ.get("MUJOCO_GL"):
+    _qpa = os.environ.get("QT_QPA_PLATFORM", "").strip().lower()
+    if _qpa in ("offscreen", "minimal") or (not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY")):
+        os.environ["MUJOCO_GL"] = "egl"
+
 from .constants import (
     DEFAULT_GRAVITY,
     DOF,

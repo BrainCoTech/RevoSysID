@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 import numpy as np
 
 from revo3_unified import UnifiedPosteriorDR, default_pretrained_json
 
 
 def main() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     pre_npz = Path(__file__).resolve().parents[1] / "ready_to_use_assets" / "posterior_dr_1024.npz"
     if pre_npz.is_file():
         print(f"1) 加载预生成的后验 DR 参数包: {pre_npz.name}")

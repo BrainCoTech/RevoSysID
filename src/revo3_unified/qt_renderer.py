@@ -10,43 +10,9 @@ import time
 from typing import Sequence
 import xml.etree.ElementTree as ET
 
-import mujoco
-import numpy as np
-from PySide6.QtCore import QPoint, QRectF, Qt
-from PySide6.QtGui import (
-    QColor,
-    QFont,
-    QImage,
-    QMouseEvent,
-    QPainter,
-    QPainterPath,
-    QPen,
-    QWheelEvent,
-)
-from PySide6.QtWidgets import QWidget
-
-from .constants import DOF, FINGER_ORDER, HW_LIMITS_DEG, POLICY_JOINT_NAMES
-from .paths import default_xml_path
-
-FINGERTIP_BODY_NAMES: tuple[str, ...] = (
-    "right_little_tip_Link",
-    "right_ring_tip_Link",
-    "right_middle_tip_Link",
-    "right_index_tip_Link",
-    "right_thumb_tip_Link",
-)
-
-CAMERA_PRESETS: dict[str, tuple[float, float, float, tuple[float, float, float]]] = {
-    "iso": (132.0, -16.0, 0.345, (0.004, 0.002, 0.108)),
-    "palm": (90.0, -6.0, 0.335, (0.005, 0.000, 0.108)),
-    "thumb": (52.0, -14.0, 0.250, (0.010, 0.032, 0.090)),
-    "side": (2.0, -10.0, 0.345, (0.005, 0.002, 0.108)),
-    "top": (90.0, -82.0, 0.335, (0.006, 0.004, 0.112)),
-}
-
 
 def ensure_mujoco_gl_env() -> None:
-    """Configure working OpenGL and Qt platform backends on Linux across X11, Wayland, and headless sessions."""
+    """Configure working OpenGL and Qt platform backends on Linux BEFORE `import mujoco` freezes `GLContext`."""
     if not sys.platform.startswith("linux"):
         return
     if not os.environ.get("QT_QPA_PLATFORM"):
@@ -64,14 +30,50 @@ def ensure_mujoco_gl_env() -> None:
                     sys.stderr.write(
                         "[提示] 当前 Ubuntu 缺少 libxcb-cursor0 (Qt6 X11 依赖)，请执行一次: sudo apt install -y libxcb-cursor0\n"
                     )
-    if os.environ.get("MUJOCO_GL"):
-        return
-    qpa = os.environ.get("QT_QPA_PLATFORM", "").strip().lower()
-    headless = qpa in ("offscreen", "minimal") or (
-        not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY")
-    )
-    if headless:
-        os.environ["MUJOCO_GL"] = "egl"
+    if not os.environ.get("MUJOCO_GL"):
+        qpa = os.environ.get("QT_QPA_PLATFORM", "").strip().lower()
+        headless = qpa in ("offscreen", "minimal") or (
+            not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY")
+        )
+        if headless:
+            os.environ["MUJOCO_GL"] = "egl"
+
+
+ensure_mujoco_gl_env()
+
+import mujoco  # noqa: E402
+import numpy as np  # noqa: E402
+from PySide6.QtCore import QPoint, QRectF, Qt  # noqa: E402
+from PySide6.QtGui import (  # noqa: E402
+    QColor,
+    QFont,
+    QImage,
+    QMouseEvent,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QWheelEvent,
+)
+from PySide6.QtWidgets import QWidget  # noqa: E402
+
+from .constants import DOF, FINGER_ORDER, HW_LIMITS_DEG, POLICY_JOINT_NAMES  # noqa: E402
+from .paths import default_xml_path  # noqa: E402
+
+FINGERTIP_BODY_NAMES: tuple[str, ...] = (
+    "right_little_tip_Link",
+    "right_ring_tip_Link",
+    "right_middle_tip_Link",
+    "right_index_tip_Link",
+    "right_thumb_tip_Link",
+)
+
+CAMERA_PRESETS: dict[str, tuple[float, float, float, tuple[float, float, float]]] = {
+    "iso": (132.0, -16.0, 0.345, (0.004, 0.002, 0.108)),
+    "palm": (90.0, -6.0, 0.335, (0.005, 0.000, 0.108)),
+    "thumb": (52.0, -14.0, 0.250, (0.010, 0.032, 0.090)),
+    "side": (2.0, -10.0, 0.345, (0.005, 0.002, 0.108)),
+    "top": (90.0, -82.0, 0.335, (0.006, 0.004, 0.112)),
+}
 
 
 def compile_visual_hand_model(xml_path: Path | str | None = None) -> tuple[mujoco.MjModel, dict[str, np.ndarray]]:
@@ -328,27 +330,50 @@ class MuJoCoDualHandViewport(QWidget):
         mujoco.mj_forward(self.model, self.data_real)
         mujoco.mj_forward(self.model, self.data_des)
 
+    @staticmethod
+    def _rebind_linux_mujoco_gl(backend: str) -> None:
+        os.environ["MUJOCO_GL"] = backend
+        if backend in ("egl", "osmesa"):
+            os.environ["PYOPENGL_PLATFORM"] = backend
+        else:
+            os.environ.pop("PYOPENGL_PLATFORM", None)
+        for mod_key in list(sys.modules):
+            if mod_key.startswith(("OpenGL", "mujoco.egl", "mujoco.osmesa")):
+                sys.modules.pop(mod_key, None)
+
+        import mujoco.rendering.classic.gl_context as mj_glc
+        import mujoco.rendering.classic.renderer as mj_ren
+
+        if backend == "egl":
+            from mujoco.egl import GLContext as NewCtx
+        elif backend == "osmesa":
+            from mujoco.osmesa import GLContext as NewCtx
+        else:
+            from mujoco.glfw import GLContext as NewCtx
+        mj_glc.GLContext = NewCtx
+        mj_ren.GLContext = NewCtx
+
     def _ensure_renderer(self, w: int, h: int) -> mujoco.Renderer | None:
         w = max(64, min(int(w), 1920))
         h = max(64, min(int(h), 1200))
-        # Quantize slightly during live window resize to avoid reallocating FBO on every pixel
-        qw = ((w + 7) // 8) * 8
-        qh = ((h + 7) // 8) * 8
-        qw = min(qw, 1920)
-        qh = min(qh, 1200)
+        qw = min(((w + 7) // 8) * 8, 1920)
+        qh = min(((h + 7) // 8) * 8, 1200)
         if self._renderer is not None and (qw, qh) == (self._ren_w, self._ren_h):
             return self._renderer
         self.close_gl()
-        for backend in ([None] if not sys.platform.startswith("linux") or os.environ.get("MUJOCO_GL") else [None, "egl", "osmesa"]):
-            if backend is not None:
-                os.environ["MUJOCO_GL"] = backend
+        candidates: list[str | None] = [None]
+        if sys.platform.startswith("linux") and os.environ.get("MUJOCO_GL") != "egl":
+            candidates.append("egl")
+        for backend in candidates:
             try:
+                if backend is not None:
+                    self._rebind_linux_mujoco_gl(backend)
                 self._renderer = mujoco.Renderer(self.model, height=qh, width=qw)
                 self._ren_w, self._ren_h = qw, qh
                 self._gl_error = None
                 return self._renderer
             except Exception as exc:
-                self._gl_error = str(exc)
+                self._gl_error = f"{backend or 'default'}: {exc}"
         return None
 
     def _append_capsule(self, scene: mujoco.MjvScene, p0: np.ndarray, p1: np.ndarray, radius: float, rgba: Sequence[float]) -> None:

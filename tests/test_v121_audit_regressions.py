@@ -494,8 +494,17 @@ def test_example_03_positive_torque_and_pytorch_actuator_residual_parity(tmp_pat
     ex_script = Path(__file__).resolve().parents[1] / "examples" / "03_isaaclab_integration.py"
     env = os.environ.copy()
     src_dir = str(Path(__file__).resolve().parents[1] / "src")
-    env["PYTHONPATH"] = f"{src_dir}:{env.get('PYTHONPATH', '')}"
-    out = subprocess.check_output([sys.executable, str(ex_script)], env=env, text=True)
+    old_pp = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{src_dir}{os.pathsep}{old_pp}" if old_pp else src_dir
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    out = subprocess.check_output(
+        [sys.executable, str(ex_script)],
+        env=env,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     assert "平均驱动力矩=-" not in out
 
     if il_act.HAS_TORCH:

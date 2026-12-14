@@ -12,6 +12,8 @@ from revo3_unified import DOF, Revo3UnifiedBatchedActuatorCore, UnifiedConfig
 
 
 def main() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     assets_dir = Path(__file__).resolve().parents[1] / "ready_to_use_assets"
     params_path = assets_dir / "isaaclab_actuator_params_si.json"
     cfg_json = assets_dir / "revo3_right_unified.json"

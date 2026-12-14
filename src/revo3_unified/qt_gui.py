@@ -1889,8 +1889,8 @@ def run_qt_self_test(snapshot_path: Path | None = None) -> dict[str, Any]:
         mean_luma = float(np.mean(rgb_dual))
         render_ok = bool(diff_pixels > 500 and mean_luma > 4.0)
     else:
-        # On headless Session-0 Windows Server CI without WGL GPU, verify software wireframe fallback rendered cleanly
-        allow_sw_fb = sys.platform == "win32" and os.environ.get("QT_QPA_PLATFORM") == "offscreen"
+        # On headless CI VMs without hardware GPU/WGL/EGL drivers, verify software wireframe fallback rendered cleanly
+        allow_sw_fb = os.environ.get("QT_QPA_PLATFORM") == "offscreen" and os.environ.get("CI") == "true"
         render_ok = bool(allow_sw_fb and not win_pix.isNull() and win_pix.width() >= 800)
 
     c_ready = get_unified_c_lib(mujoco) is not None
@@ -1938,6 +1938,9 @@ def launch_qt_gui(
 
 
 def main(argv: list[str] | None = None) -> int:
+    for _s in (sys.stdout, sys.stderr):
+        if hasattr(_s, "reconfigure"):
+            _s.reconfigure(encoding="utf-8", errors="replace")
     args_list = list(sys.argv[1:] if argv is None else argv)
     # Support PyInstaller `--internal-mod` subprocess dispatch when frozen binary is entry point
     if len(args_list) >= 2 and args_list[0] == "--internal-mod":

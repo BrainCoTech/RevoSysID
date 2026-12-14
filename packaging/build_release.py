@@ -235,6 +235,8 @@ def build_standalone_release(*, out_dir: Path, skip_smoke_test: bool = False) ->
         clean_env.pop("PYTHONPATH", None)
         clean_env.pop("PYTHONHOME", None)
         clean_env["QT_QPA_PLATFORM"] = "offscreen"
+        clean_env["PYTHONUTF8"] = "1"
+        clean_env["PYTHONIOENCODING"] = "utf-8"
 
         with tempfile.TemporaryDirectory() as td:
             p_demo = subprocess.run(
@@ -243,6 +245,8 @@ def build_standalone_release(*, out_dir: Path, skip_smoke_test: bool = False) ->
                 env=clean_env,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=90,
             )
             if p_demo.returncode != 0:
@@ -256,6 +260,8 @@ def build_standalone_release(*, out_dir: Path, skip_smoke_test: bool = False) ->
                 env=clean_env,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=90,
             )
             if p_qt.returncode != 0:
@@ -270,6 +276,8 @@ def build_standalone_release(*, out_dir: Path, skip_smoke_test: bool = False) ->
                 env=clean_env,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=30,
             )
             if p_mod.returncode != 0:

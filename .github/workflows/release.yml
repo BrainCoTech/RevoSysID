@@ -22,6 +22,10 @@ on:
 permissions:
   contents: write
 
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: "utf-8"
+
 jobs:
   build-and-verify:
     name: Build & Verify (${{ matrix.name }})
@@ -49,7 +53,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential libegl1 libgl1 libopengl0 libosmesa6 \
+            build-essential libegl1 libgl1 libgl1-mesa-dri libopengl0 \
             libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
             libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
             libxcb-xinerama0 libxcb-xkb1 libdbus-1-3

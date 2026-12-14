@@ -2,6 +2,7 @@
 """示例 2：Python 完整电-机灰盒仿真核（含 C 加速、45° 差速、齿隙、Back-EMF、i²t 热限流与多步长稳定性）。"""
 from __future__ import annotations
 
+import sys
 import time
 import numpy as np
 
@@ -17,6 +18,8 @@ from revo3_unified import (
 
 
 def main() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     cfg = UnifiedConfig.load(default_pretrained_json())
     sim = UnifiedRevo3Model.from_config(cfg)
 

@@ -50,6 +50,8 @@ def _check_segment(name: str, seg: dict) -> list[str]:
 
 
 def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="检查自定义 REVO3 数据集是否符合 revo3-unified fit 要求")
     parser.add_argument(
         "dataset",
