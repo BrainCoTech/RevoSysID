@@ -277,11 +277,18 @@ class UnifiedRevo3Model:
         *,
         thumb_differential: bool = True,
         thumb_diff_pair: tuple[str, str] = THUMB_DIFF_PAIR,
+        thumb_T: Sequence[Sequence[float]] | np.ndarray = T_DIFF_45,
     ):
         self.joint_names = tuple(joint_names)
         self.n_joints = len(self.joint_names)
+        if self.n_joints <= 0 or self.n_joints > 32:
+            raise ValueError(f"n_joints must be in 1..32, got {self.n_joints}")
         self.thumb_differential = bool(thumb_differential)
         self.thumb_diff_pair = thumb_diff_pair
+        t_mat = np.asarray(thumb_T, dtype=np.float64)
+        if t_mat.shape != (2, 2) or not np.all(np.isfinite(t_mat)):
+            raise ValueError(f"thumb_T must be a finite (2, 2) matrix, got shape {t_mat.shape}")
+        self.t_diff = np.ascontiguousarray(t_mat.reshape(4), dtype=np.float64)
         self.diff_global_ids = (
             (self.joint_names.index(thumb_diff_pair[0]), self.joint_names.index(thumb_diff_pair[1]))
             if (self.thumb_differential and thumb_diff_pair[0] in self.joint_names and thumb_diff_pair[1] in self.joint_names)
@@ -335,11 +342,19 @@ class UnifiedRevo3Model:
         self.imp_eff = np.array([p.nominal_effort_limit_peak for p in plist], dtype=np.float64)
 
         self.res_cap = np.array([p.res_cap_nm for p in plist], dtype=np.float64)
+        for jn, p in zip(self.joint_names, plist):
+            if len(p.res_weights) != 8:
+                raise ValueError(f"Joint {jn!r} res_weights must have length 8, got {len(p.res_weights)}")
         self.res_w = np.array([p.res_weights for p in plist], dtype=np.float64)
 
     @classmethod
     def from_config(cls, cfg: UnifiedConfig) -> "UnifiedRevo3Model":
-        return cls(cfg.joint_names, cfg.joints, thumb_differential=cfg.thumb_differential)
+        return cls(
+            cfg.joint_names,
+            cfg.joints,
+            thumb_differential=cfg.thumb_differential,
+            thumb_T=cfg.thumb_T,
+        )
 
     def apply_implicit_backbone_to_mujoco(self, model: mujoco.MjModel, idx_map: dict[str, np.ndarray]) -> None:
         jids = idx_map["jids"]
@@ -351,11 +366,10 @@ class UnifiedRevo3Model:
             dof = int(dof_adr[i])
             jid = int(jids[i])
             qadr = int(qpos_adr[i])
+            model.actuator_forcelimited[aid] = 0
             model.actuator_gainprm[aid, 0] = self.imp_kp[i]
             model.actuator_biasprm[aid, 1] = -self.imp_kp[i]
             model.actuator_biasprm[aid, 2] = -self.imp_kd[i]
-            model.actuator_forcerange[aid, 0] = -max(3.0, 4.0 * self.imp_eff[i])
-            model.actuator_forcerange[aid, 1] = max(3.0, 4.0 * self.imp_eff[i])
             model.dof_armature[dof] = self.armature[i]
             model.dof_frictionloss[dof] = self.imp_fric[i]
             model.jnt_stiffness[jid] = self.k_elast[i]
@@ -380,14 +394,23 @@ class UnifiedRevo3Model:
         backend: str = "auto",
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Roll out full unified electro-mechanical dynamics in MuJoCo (`IMPLICITFAST`)."""
-        self.apply_implicit_backbone_to_mujoco(model, idx_map)
-        data = mujoco.MjData(model)
-        prev_dis = int(model.opt.disableflags)
-        if disable_contacts:
-            model.opt.disableflags = prev_dis | int(mujoco.mjtDisableBit.mjDSBL_CONTACT)
-
         act_ids = tuple(range(self.n_joints)) if active_joint_ids is None else tuple(int(i) for i in active_joint_ids)
         k_act = len(act_ids)
+        if k_act <= 0 or k_act > 32 or len(set(act_ids)) != k_act or any(j < 0 or j >= self.n_joints for j in act_ids):
+            raise ValueError(f"active_joint_ids must be 1..32 unique valid joint indices in 0..{self.n_joints - 1}, got {act_ids}")
+        if len(t_state) == 0 or len(t_cmd) == 0 or not np.all(np.isfinite(t_state)) or not np.all(np.isfinite(t_cmd)):
+            raise ValueError("t_state and t_cmd must be non-empty finite time arrays")
+
+        saved_flim = model.actuator_forcelimited.copy()
+        saved_gain = model.actuator_gainprm[:, 0].copy()
+        saved_bias1 = model.actuator_biasprm[:, 1].copy()
+        saved_bias2 = model.actuator_biasprm[:, 2].copy()
+        prev_dis = int(model.opt.disableflags)
+
+        self.apply_implicit_backbone_to_mujoco(model, idx_map)
+        data = mujoco.MjData(model)
+        if disable_contacts:
+            model.opt.disableflags = prev_dis | int(mujoco.mjtDisableBit.mjDSBL_CONTACT)
 
         has_diff = 0
         diff_c0 = -1
@@ -401,10 +424,6 @@ class UnifiedRevo3Model:
 
         kp_arr = np.broadcast_to(np.asarray(kp_cmd, dtype=np.float64), q_cmd.shape)
         kd_arr = np.broadcast_to(np.asarray(kd_cmd, dtype=np.float64), q_cmd.shape)
-
-        saved_gain = model.actuator_gainprm[:, 0].copy()
-        saved_bias1 = model.actuator_biasprm[:, 1].copy()
-        saved_bias2 = model.actuator_biasprm[:, 2].copy()
 
         try:
             qpos_adr = idx_map["qpos_adr"]
@@ -501,6 +520,7 @@ class UnifiedRevo3Model:
                     ctypes.c_void_p(model._address), ctypes.c_void_p(data._address),
                     ctypes.c_int(n_sim), ctypes.c_int(k_act),
                     ctypes.c_int(has_diff), ctypes.c_int(diff_c0), ctypes.c_int(diff_c1),
+                    p_d(self.t_diff),
                     p_i(qadr_c), p_i(dof_c), p_i(aid_c),
                     p_d(qc_mat), p_d(dqc_mat), p_d(kpc_mat), p_d(kdc_mat),
                     p_d(ib_c), p_d(cp_c), p_d(cd_c), p_d(vm_c),
@@ -535,6 +555,7 @@ class UnifiedRevo3Model:
             return q_out, dq_out, i_out
         finally:
             model.opt.disableflags = prev_dis
+            model.actuator_forcelimited[:] = saved_flim
             model.actuator_gainprm[:, 0] = saved_gain
             model.actuator_biasprm[:, 1] = saved_bias1
             model.actuator_biasprm[:, 2] = saved_bias2
@@ -562,9 +583,14 @@ class UnifiedRevo3Model:
         n_segs = len(segs)
         if n_cand == 0 or n_segs == 0:
             return []
+        if len(dq_inits) != n_segs:
+            raise ValueError(f"dq_inits length ({len(dq_inits)}) must equal segs length ({n_segs})")
 
+        m0 = models[0]
         act_ids = tuple(int(i) for i in active_joint_ids)
         k_act = len(act_ids)
+        if k_act <= 0 or k_act > 32 or len(set(act_ids)) != k_act or any(j < 0 or j >= m0.n_joints for j in act_ids):
+            raise ValueError(f"active_joint_ids must be 1..32 unique valid joint indices, got {act_ids}")
         act_arr = np.asarray(act_ids, dtype=np.int32)
         c_lib = get_unified_c_lib(mujoco)
 
@@ -730,6 +756,7 @@ class UnifiedRevo3Model:
                 ctypes.c_int(nj),
                 p_i(jids), p_i(qpos_adr), p_i(dof_adr), p_i(aids), p_i(is_active_all),
                 ctypes.c_int(k_act), ctypes.c_int(has_diff), ctypes.c_int(diff_c0), ctypes.c_int(diff_c1),
+                p_d(m0.t_diff),
                 p_i(qadr_act), p_i(dof_act), p_i(aid_act),
                 p_i(seg_n_sim), p_i(seg_step_off), ctypes.c_int(total_steps),
                 p_d(seg_q0_all), p_d(seg_dq0_all), p_d(seg_idle_ctrl_all),
@@ -801,7 +828,7 @@ class UnifiedRevo3Model:
         """Exact double-precision reference Python loop mirroring `_c_kernel.py`."""
         dt = float(model.opt.timestep)
         inv_3 = 1.0 / 3.0
-        inv_s2 = 1.0 / math.sqrt(2.0)
+        T00, T01, T10, T11 = (float(self.t_diff[0]), float(self.t_diff[1]), float(self.t_diff[2]), float(self.t_diff[3]))
         clip = lambda x, lo, hi: lo if x < lo else (hi if x > hi else x)
 
         qadr = [int(qpos_adr[j]) for j in act_arr]
@@ -864,18 +891,21 @@ class UnifiedRevo3Model:
         if has_diff and diff_c0 >= 0 and diff_c1 >= 0:
             q00, q01 = float(data.qpos[qadr[diff_c0]]), float(data.qpos[qadr[diff_c1]])
             dq00, dq01 = float(data.qvel[dof[diff_c0]]), float(data.qvel[dof[diff_c1]])
-            qp, qm = inv_s2 * (q00 + q01), inv_s2 * (q00 - q01)
-            dqp, dqm = inv_s2 * (dq00 + dq01), inv_s2 * (dq00 - dq01)
-            qcp, qcm = inv_s2 * (float(qc_mat[0, diff_c0]) + float(qc_mat[0, diff_c1])), inv_s2 * (float(qc_mat[0, diff_c0]) - float(qc_mat[0, diff_c1]))
-            dqcp, dqcm = inv_s2 * (float(dqc_mat[0, diff_c0]) + float(dqc_mat[0, diff_c1])), inv_s2 * (float(dqc_mat[0, diff_c0]) - float(dqc_mat[0, diff_c1]))
+            qp, qm = T00 * q00 + T01 * q01, T10 * q00 + T11 * q01
+            dqp, dqm = T00 * dq00 + T01 * dq01, T10 * dq00 + T11 * dq01
+            qcp = T00 * float(qc_mat[0, diff_c0]) + T01 * float(qc_mat[0, diff_c1])
+            qcm = T10 * float(qc_mat[0, diff_c0]) + T11 * float(qc_mat[0, diff_c1])
+            dqcp = T00 * float(dqc_mat[0, diff_c0]) + T01 * float(dqc_mat[0, diff_c1])
+            dqcm = T10 * float(dqc_mat[0, diff_c0]) + T11 * float(dqc_mat[0, diff_c1])
             kpm = 0.5 * (float(kpc_mat[0, diff_c0]) + float(kpc_mat[0, diff_c1]))
             kdm = 0.5 * (float(kdc_mat[0, diff_c0]) + float(kdc_mat[0, diff_c1]))
-            ibp, ibm = inv_s2 * (ib[diff_c0] + ib[diff_c1]), inv_s2 * (ib[diff_c0] - ib[diff_c1])
+            ibp = T00 * ib[diff_c0] + T01 * ib[diff_c1]
+            ibm = T10 * ib[diff_c0] + T11 * ib[diff_c1]
             q_prev[diff_c0], q_prev[diff_c1] = qp, qm
             i_act[diff_c0] = clip(ibp + cp[diff_c0] * kpm * (qcp - qp) + cd[diff_c0] * kdm * (vm[diff_c0] * dqcp - dqp), -imn[diff_c0], imp[diff_c0])
             i_act[diff_c1] = clip(ibm + cp[diff_c1] * kpm * (qcm - qm) + cd[diff_c1] * kdm * (vm[diff_c1] * dqcm - dqm), -imn[diff_c1], imp[diff_c1])
-            i_out[0, diff_c0] = inv_s2 * (i_act[diff_c0] + i_act[diff_c1])
-            i_out[0, diff_c1] = inv_s2 * (i_act[diff_c0] - i_act[diff_c1])
+            i_out[0, diff_c0] = T00 * i_act[diff_c0] + T10 * i_act[diff_c1]
+            i_out[0, diff_c1] = T01 * i_act[diff_c0] + T11 * i_act[diff_c1]
 
         diverged = False
         for s in range(1, n_sim):
@@ -900,7 +930,8 @@ class UnifiedRevo3Model:
                 i_des = ib[c] + cp[c] * kpc_c * q_err + cd[c] * kdc_c * (vm[c] * dqc_c - dq_c)
                 th_sc = (1.0 - (1.0 - icr[c]) * s_therm[c]) if use_th[c] else 1.0
                 base_lim = imp[c] if i_des >= 0.0 else imn[c]
-                lim = max(0.12 * base_lim, base_lim * th_sc - kemf[c] * abs(dq_c))
+                dq_mot = max(0.0, dq_c) if i_des >= 0.0 else max(0.0, -dq_c)
+                lim = max(0.12 * base_lim, base_lim * th_sc - kemf[c] * dq_mot)
                 i_sat = lim * math.tanh(i_des / max(lim, 1e-4))
                 i_c = i_act[c] + alpha_e[c] * (i_sat - i_act[c])
                 i_act[c] = i_c
@@ -953,11 +984,11 @@ class UnifiedRevo3Model:
                 dqcj = (float(dqc_mat[sm1, diff_c0]), float(dqc_mat[sm1, diff_c1]))
                 kpm = 0.5 * (float(kpc_mat[sm1, diff_c0]) + float(kpc_mat[sm1, diff_c1]))
                 kdm = 0.5 * (float(kdc_mat[sm1, diff_c0]) + float(kdc_mat[sm1, diff_c1]))
-                qm = (inv_s2 * (qj[0] + qj[1]), inv_s2 * (qj[0] - qj[1]))
-                dqm = (inv_s2 * (dqj[0] + dqj[1]), inv_s2 * (dqj[0] - dqj[1]))
-                qcm = (inv_s2 * (qcj[0] + qcj[1]), inv_s2 * (qcj[0] - qcj[1]))
-                dqcm = (inv_s2 * (dqcj[0] + dqcj[1]), inv_s2 * (dqcj[0] - dqcj[1]))
-                ibm = (inv_s2 * (ib[diff_c0] + ib[diff_c1]), inv_s2 * (ib[diff_c0] - ib[diff_c1]))
+                qm = (T00 * qj[0] + T01 * qj[1], T10 * qj[0] + T11 * qj[1])
+                dqm = (T00 * dqj[0] + T01 * dqj[1], T10 * dqj[0] + T11 * dqj[1])
+                qcm = (T00 * qcj[0] + T01 * qcj[1], T10 * qcj[0] + T11 * qcj[1])
+                dqcm = (T00 * dqcj[0] + T01 * dqcj[1], T10 * dqcj[0] + T11 * dqcj[1])
+                ibm = (T00 * ib[diff_c0] + T01 * ib[diff_c1], T10 * ib[diff_c0] + T11 * ib[diff_c1])
                 tau_m = [0.0, 0.0]
                 kp_m_l = [0.0, 0.0]
                 kd_m_l = [0.0, 0.0]
@@ -969,7 +1000,8 @@ class UnifiedRevo3Model:
                     i_des = ibm[mi] + cp[c] * kpm * (qcm[mi] - qm[mi]) + cd[c] * kdm * (vm[c] * dqcm[mi] - dqm[mi])
                     th_sc = (1.0 - (1.0 - icr[c]) * s_therm[c]) if use_th[c] else 1.0
                     base_lim = imp[c] if i_des >= 0.0 else imn[c]
-                    lim = max(0.12 * base_lim, base_lim * th_sc - kemf[c] * abs(dqm[mi]))
+                    dq_mot = max(0.0, dqm[mi]) if i_des >= 0.0 else max(0.0, -dqm[mi])
+                    lim = max(0.12 * base_lim, base_lim * th_sc - kemf[c] * dq_mot)
                     i_sat = lim * math.tanh(i_des / max(lim, 1e-4))
                     i_c = i_act[c] + alpha_e[c] * (i_sat - i_act[c])
                     i_act[c] = i_c
@@ -986,7 +1018,7 @@ class UnifiedRevo3Model:
                     kp_m_l[mi] = kt[c] * cp[c] * kpm
                     kd_m_l[mi] = kt[c] * cd[c] * kdm + bm[c]
 
-                tau_j = [inv_s2 * (tau_m[0] + tau_m[1]), inv_s2 * (tau_m[0] - tau_m[1])]
+                tau_j = [T00 * tau_m[0] + T10 * tau_m[1], T01 * tau_m[0] + T11 * tau_m[1]]
                 k_tan_j = [0.0, 0.0]
                 for mi, c in enumerate(cs):
                     dqk = qj[mi] - qk[c]
@@ -997,7 +1029,7 @@ class UnifiedRevo3Model:
                         w = rw[c]
                         q_err = qcj[mi] - qj[mi]
                         qb = clip((qj[mi] - qmid[c]) / qhalf[c], -1.2, 1.2)
-                        ij = inv_s2 * (i_act[diff_c0] + i_act[diff_c1]) if mi == 0 else inv_s2 * (i_act[diff_c0] - i_act[diff_c1])
+                        ij = (T00 * i_act[diff_c0] + T10 * i_act[diff_c1]) if mi == 0 else (T01 * i_act[diff_c0] + T11 * i_act[diff_c1])
                         t08, t06 = math.tanh(0.8 * dqj[mi]), math.tanh(0.6 * dqj[mi])
                         raw_res = (
                             w[0] * math.tanh(2.5 * q_err) + w[1] * t08
@@ -1029,8 +1061,8 @@ class UnifiedRevo3Model:
                     continue
                 i_out[s, c] = i_act[c]
             if has_diff and diff_c0 >= 0 and diff_c1 >= 0:
-                i_out[s, diff_c0] = inv_s2 * (i_act[diff_c0] + i_act[diff_c1])
-                i_out[s, diff_c1] = inv_s2 * (i_act[diff_c0] - i_act[diff_c1])
+                i_out[s, diff_c0] = T00 * i_act[diff_c0] + T10 * i_act[diff_c1]
+                i_out[s, diff_c1] = T01 * i_act[diff_c0] + T11 * i_act[diff_c1]
             if diverged:
                 q_out[s, :] = math.nan
                 dq_out[s, :] = math.nan
@@ -1087,5 +1119,5 @@ class UnifiedPosteriorDR:
                 out[k][:, ji] = draws[:, col]
             jitter_std = float(blk.get("delay_jitter_std_ms", 2.2)) if blk is not None else 2.2
             d_draws = float(p.delay_ms) + float(sigma_scale) * jitter_std * np.clip(rng.standard_normal(num_envs), -2.0, 2.0)
-            out["delay_ms"][:, ji] = np.clip(d_draws, 6.0, 48.0)
+            out["delay_ms"][:, ji] = np.clip(d_draws, 8.0, 48.0)
         return out

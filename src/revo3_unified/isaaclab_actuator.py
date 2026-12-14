@@ -10,7 +10,6 @@ Implements true SI [N*m] Revo3-Unified-SysID actuator physics across `(num_envs,
 """
 from __future__ import annotations
 
-from dataclasses import MISSING
 import math
 from pathlib import Path
 from typing import Any, Sequence
@@ -54,6 +53,13 @@ class Revo3UnifiedBatchedActuatorCore:
         )
         self.i0 = self.joint_names.index(THUMB_DIFF_PAIR[0]) if self.has_diff else -1
         self.i1 = self.joint_names.index(THUMB_DIFF_PAIR[1]) if self.has_diff else -1
+        t_mat = np.asarray(config.thumb_T, dtype=np.float64)
+        if t_mat.shape != (2, 2):
+            raise ValueError(f"thumb_T must have shape (2, 2), got {t_mat.shape}")
+        self.t00 = float(t_mat[0, 0])
+        self.t01 = float(t_mat[0, 1])
+        self.t10 = float(t_mat[1, 0])
+        self.t11 = float(t_mat[1, 1])
 
         self.delay_steps = np.array([max(0, int(round((p.delay_ms * 1e-3) / self.dt))) for p in plist], dtype=np.int32)
         self.max_delay = int(np.max(self.delay_steps)) if self.n_dof else 0
@@ -138,7 +144,6 @@ class Revo3UnifiedBatchedActuatorCore:
         dqc = self.dq_buf[:, read_idx, j_idx]
         self.ptr = (self.ptr + 1) % buf_len
 
-        inv_s2 = 1.0 / math.sqrt(2.0)
         q_work = q_meas.copy()
         dq_work = dq_meas.copy()
         qc_work = qc.copy()
@@ -149,10 +154,11 @@ class Revo3UnifiedBatchedActuatorCore:
             i0, i1 = self.i0, self.i1
             for arr in (q_work, dq_work, qc_work, dqc_work):
                 a0, a1 = arr[:, i0].copy(), arr[:, i1].copy()
-                arr[:, i0] = inv_s2 * (a0 + a1)
-                arr[:, i1] = inv_s2 * (a0 - a1)
+                arr[:, i0] = self.t00 * a0 + self.t01 * a1
+                arr[:, i1] = self.t10 * a0 + self.t11 * a1
             b0, b1 = ib_work[i0], ib_work[i1]
-            ib_work[i0], ib_work[i1] = inv_s2 * (b0 + b1), inv_s2 * (b0 - b1)
+            ib_work[i0] = self.t00 * b0 + self.t01 * b1
+            ib_work[i1] = self.t10 * b0 + self.t11 * b1
 
         if np.any(uninit):
             self.q_prev[uninit] = q_work[uninit]
@@ -171,7 +177,8 @@ class Revo3UnifiedBatchedActuatorCore:
         i_des = ib_work + self.c_p * self.kp_cmd * (qc_work - q_work) + self.c_d * self.kd_cmd * (self.vel_mult * dqc_work - dq_work)
         th_sc = np.where(self.use_th, 1.0 - (1.0 - self.i_cont_ratio) * self.s_therm, 1.0)
         base_lim = np.where(i_des >= 0.0, self.i_max_pos, self.i_max_neg)
-        lim = np.maximum(0.12 * base_lim, base_lim * th_sc - self.k_emf * np.abs(dq_work))
+        dq_mot = np.where(i_des >= 0.0, np.maximum(0.0, dq_work), np.maximum(0.0, -dq_work))
+        lim = np.maximum(0.12 * base_lim, base_lim * th_sc - self.k_emf * dq_mot)
         i_sat = lim * np.tanh(i_des / np.maximum(lim, 1e-4))
         self.i_act += self.alpha_e * (i_sat - self.i_act)
         self.s_therm = np.where(
@@ -197,8 +204,8 @@ class Revo3UnifiedBatchedActuatorCore:
         if self.has_diff:
             i0, i1 = self.i0, self.i1
             t0, t1 = tau_net[:, i0].copy(), tau_net[:, i1].copy()
-            tau_net[:, i0] = inv_s2 * (t0 + t1)
-            tau_net[:, i1] = inv_s2 * (t0 - t1)
+            tau_net[:, i0] = self.t00 * t0 + self.t10 * t1
+            tau_net[:, i1] = self.t01 * t0 + self.t11 * t1
 
         if self.use_residual_head and np.any(self.has_res_mask):
             q_err_j = qc - q_meas
@@ -207,8 +214,8 @@ class Revo3UnifiedBatchedActuatorCore:
             if self.has_diff:
                 i0, i1 = self.i0, self.i1
                 ia0, ia1 = i_joint[:, i0].copy(), i_joint[:, i1].copy()
-                i_joint[:, i0] = inv_s2 * (ia0 + ia1)
-                i_joint[:, i1] = inv_s2 * (ia0 - ia1)
+                i_joint[:, i0] = self.t00 * ia0 + self.t10 * ia1
+                i_joint[:, i1] = self.t01 * ia0 + self.t11 * ia1
                 zn[:, i0] = 0.0
                 zn[:, i1] = 0.0
             t08 = np.tanh(0.8 * dq_meas)
@@ -238,6 +245,13 @@ class Revo3UnifiedBatchedActuatorCore:
 # ---------------------------------------------------------------------------
 try:
     import torch
+
+    HAS_TORCH = True
+except ImportError:
+    torch = None  # type: ignore[assignment]
+    HAS_TORCH = False
+
+try:
     from isaaclab.actuators import ActuatorBase, ActuatorBaseCfg
     from isaaclab.utils import configclass
     from isaaclab.utils.types import ArticulationActions
@@ -245,9 +259,50 @@ try:
     HAS_ISAACLAB = True
 except ImportError:
     HAS_ISAACLAB = False
+    if HAS_TORCH:
+        from dataclasses import dataclass
+
+        configclass = dataclass
+
+        @dataclass
+        class ArticulationActions:  # type: ignore[no-redef]
+            joint_positions: Any = None
+            joint_velocities: Any = None
+            joint_efforts: Any = None
+
+        @dataclass
+        class ActuatorBaseCfg:  # type: ignore[no-redef]
+            joint_names_expr: Sequence[str] = ()
+            effort_limit: Any = None
+            effort_limit_sim: Any = None
+            velocity_limit: Any = None
+            stiffness: Any = 0.0
+            damping: Any = 0.0
+            armature: Any = None
+            friction: Any = 0.0
+            viscous_friction: Any = 0.0
+
+        class ActuatorBase:  # type: ignore[no-redef]
+            def __init__(self, cfg: Any, joint_names: Sequence[str], joint_ids: Any = None, num_envs: int = 1, device: str = "cpu", **_: Any):
+                self.cfg = cfg
+                self._joint_names = list(joint_names)
+                self.num_joints = len(self._joint_names)
+                self._num_envs = int(num_envs)
+                self._device = device
+                self.computed_effort: Any = None
+                self.applied_effort: Any = None
+                if isinstance(cfg.effort_limit, dict):
+                    self.effort_limit = torch.tensor([float(cfg.effort_limit[j]) for j in self._joint_names], dtype=torch.float32, device=device)
+                elif cfg.effort_limit is not None:
+                    self.effort_limit = torch.full((self.num_joints,), float(cfg.effort_limit), dtype=torch.float32, device=device)
+                else:
+                    self.effort_limit = torch.full((self.num_joints,), float("inf"), dtype=torch.float32, device=device)
+
+            def _clip_effort(self, effort: Any) -> Any:
+                return torch.clamp(effort, -self.effort_limit, self.effort_limit)
 
 
-if HAS_ISAACLAB:
+if HAS_ISAACLAB or HAS_TORCH:
 
     class Revo3UnifiedIsaacLabActuator(ActuatorBase):
         """GPU-batched PyTorch Isaac Lab actuator implementing full Revo3-Unified-SysID grey-box physics."""
@@ -255,6 +310,8 @@ if HAS_ISAACLAB:
         cfg: "Revo3UnifiedIsaacLabActuatorCfg"
 
         def __init__(self, cfg: "Revo3UnifiedIsaacLabActuatorCfg", *args: Any, **kwargs: Any):
+            if not getattr(cfg, "unified_json", ""):
+                raise ValueError("Revo3UnifiedIsaacLabActuatorCfg.unified_json path is required")
             super().__init__(cfg, *args, **kwargs)
             ucfg = UnifiedConfig.load(Path(cfg.unified_json))
             plist = [ucfg.joints[jn] for jn in self._joint_names]
@@ -276,6 +333,13 @@ if HAS_ISAACLAB:
             )
             self._i0 = jnames.index(THUMB_DIFF_PAIR[0]) if self._has_diff else -1
             self._i1 = jnames.index(THUMB_DIFF_PAIR[1]) if self._has_diff else -1
+            t_mat = np.asarray(ucfg.thumb_T, dtype=np.float64)
+            if t_mat.shape != (2, 2):
+                raise ValueError(f"thumb_T must have shape (2, 2), got {t_mat.shape}")
+            self._t00 = float(t_mat[0, 0])
+            self._t01 = float(t_mat[0, 1])
+            self._t10 = float(t_mat[1, 0])
+            self._t11 = float(t_mat[1, 1])
 
             d_steps = [max(0, int(round((p.delay_ms * 1e-3) / dt))) for p in plist]
             self._max_delay = max(d_steps) if d_steps else 0
@@ -362,17 +426,17 @@ if HAS_ISAACLAB:
             dqc = self._dq_buf[:, r_idx, self._j_idx]
             self._ptr = (self._ptr + 1) % buf_len
 
-            inv_s2 = 1.0 / math.sqrt(2.0)
             qw, dqw, qcw, dqcw = joint_pos.clone(), joint_vel.clone(), qc.clone(), dqc.clone()
             ibw = self._i_bias.clone()
             if self._has_diff:
                 i0, i1 = self._i0, self._i1
                 for arr in (qw, dqw, qcw, dqcw):
                     a0, a1 = arr[:, i0].clone(), arr[:, i1].clone()
-                    arr[:, i0] = inv_s2 * (a0 + a1)
-                    arr[:, i1] = inv_s2 * (a0 - a1)
+                    arr[:, i0] = self._t00 * a0 + self._t01 * a1
+                    arr[:, i1] = self._t10 * a0 + self._t11 * a1
                 b0, b1 = ibw[i0].clone(), ibw[i1].clone()
-                ibw[i0], ibw[i1] = inv_s2 * (b0 + b1), inv_s2 * (b0 - b1)
+                ibw[i0] = self._t00 * b0 + self._t01 * b1
+                ibw[i1] = self._t10 * b0 + self._t11 * b1
 
             if torch.any(uninit):
                 self._q_prev[uninit] = qw[uninit]
@@ -387,7 +451,8 @@ if HAS_ISAACLAB:
             i_des = ibw + self._c_p * self._kp_cmd * (qcw - qw) + self._c_d * self._kd_cmd * (self._vel_mult * dqcw - dqw)
             th_sc = torch.where(self._use_th, 1.0 - (1.0 - self._icr) * self._s_therm, torch.ones_like(self._s_therm))
             blim = torch.where(i_des >= 0.0, self._i_max_pos, self._i_max_neg)
-            lim = torch.maximum(0.12 * blim, blim * th_sc - self._k_emf * torch.abs(dqw))
+            dq_mot = torch.where(i_des >= 0.0, torch.clamp(dqw, min=0.0), torch.clamp(-dqw, min=0.0))
+            lim = torch.maximum(0.12 * blim, blim * th_sc - self._k_emf * dq_mot)
             i_sat = lim * torch.tanh(i_des / torch.clamp(lim, min=1e-4))
             self._i_act = self._i_act + self._alpha_e * (i_sat - self._i_act)
             self._s_therm = torch.where(
@@ -413,8 +478,34 @@ if HAS_ISAACLAB:
             if self._has_diff:
                 i0, i1 = self._i0, self._i1
                 t0, t1 = tau[:, i0].clone(), tau[:, i1].clone()
-                tau[:, i0] = inv_s2 * (t0 + t1)
-                tau[:, i1] = inv_s2 * (t0 - t1)
+                tau[:, i0] = self._t00 * t0 + self._t10 * t1
+                tau[:, i1] = self._t01 * t0 + self._t11 * t1
+
+            if self._use_res and torch.any(self._has_res):
+                q_err_j = qc - joint_pos
+                i_joint = self._i_act.clone()
+                zn = torch.where(self._bl > 1e-6, self._z_play / torch.clamp(self._bl, min=1e-6), torch.zeros_like(self._z_play))
+                if self._has_diff:
+                    i0, i1 = self._i0, self._i1
+                    ia0, ia1 = i_joint[:, i0].clone(), i_joint[:, i1].clone()
+                    i_joint[:, i0] = self._t00 * ia0 + self._t10 * ia1
+                    i_joint[:, i1] = self._t01 * ia0 + self._t11 * ia1
+                    zn[:, i0] = 0.0
+                    zn[:, i1] = 0.0
+                t08 = torch.tanh(0.8 * joint_vel)
+                t06 = torch.tanh(0.6 * joint_vel)
+                raw_res = (
+                    self._rw[:, 0] * torch.tanh(2.5 * q_err_j)
+                    + self._rw[:, 1] * t08
+                    + self._rw[:, 2] * (qb * torch.tanh(2.0 * q_err_j))
+                    + self._rw[:, 3] * (qb * t08)
+                    + self._rw[:, 4] * (torch.tanh(1.5 * i_joint) * (1.0 - t06 * t06))
+                    + self._rw[:, 5] * zn
+                    + self._rw[:, 6] * torch.sin(math.pi * qb)
+                    + self._rw[:, 7] * (torch.cos(math.pi * qb) * torch.tanh(1.5 * q_err_j))
+                )
+                tau_res = torch.where(self._has_res, self._rcap * torch.tanh(raw_res), torch.zeros_like(raw_res))
+                tau = tau + tau_res
 
             if self._include_spring:
                 dq_k = torch.clamp(joint_pos - self._q_knee, min=0.0)
@@ -435,9 +526,11 @@ if HAS_ISAACLAB:
         """Configuration for `Revo3UnifiedIsaacLabActuator` inside Isaac Lab."""
 
         class_type: type = Revo3UnifiedIsaacLabActuator
-        unified_json: str = MISSING
+        unified_json: str = ""
         kp_cmd: float = 2.0
         kd_cmd: float = 0.2
         sim_dt: float = 0.002
         include_passive_spring: bool = True
         use_residual_head: bool = True
+        stiffness: Any = 0.0
+        damping: Any = 0.0

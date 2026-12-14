@@ -39,6 +39,7 @@ from .constants import (
 )
 from .data import (
     ensure_disjoint_holdout_splits,
+    extract_manifest_serial,
     load_combined_datasets,
     load_manifest_dataset,
     load_npz_dataset,
@@ -111,6 +112,16 @@ def _pseudo_huber_rmse(err: np.ndarray, delta: float = 0.20) -> float:
     return math.sqrt(max(mean_rho, 0.0))
 
 
+def _seg_has_joint(seg: dict[str, Any], jn: str, fallback_plan: str | None = None) -> bool:
+    """Check whether `jn` is actively excited in `seg` (compatible with both `.npz` and `manifest.json`)."""
+    aj = seg.get("active_joints")
+    if aj:
+        return jn in aj
+    if fallback_plan is not None and seg.get("plan") is not None:
+        return seg.get("plan") == fallback_plan
+    return True
+
+
 def _fit_thumb_diff_stage_a_motor_space(
     segs: list[dict[str, Any]],
     i_cmp: int,
@@ -118,7 +129,7 @@ def _fit_thumb_diff_stage_a_motor_space(
 ) -> tuple[dict[str, float], dict[str, float]]:
     """Fit shared symmetric electrical parameters of thumb CMP/CMR directly in 45-deg motor space `(+, -)`."""
     inv_s2 = 1.0 / math.sqrt(2.0)
-    plan_t = [s for s in segs if s.get("plan") == "planT"]
+    plan_t = [s for s in segs if _seg_has_joint(s, THUMB_DIFF_PAIR[0], "planT")]
     use_segs = plan_t if plan_t else segs
 
     cache = []
@@ -193,8 +204,18 @@ def _fit_thumb_diff_stage_a_motor_space(
 
     _, best_d_cmd, best_lead, w_lin = best
     ibp0, ibm0, cp0, cd0 = [float(x) for x in w_lin]
-    i_init = float(np.clip(1.15 * max_obs_i, 0.75, 2.25))
-    lo_e = np.array([0.0, 0.0, 0.0004, -0.15, -0.15, 0.25, 0.08, 0.55, 0.000], dtype=np.float64)
+    # Dedicated step-saturation regimes (`fit_steps`) directly observe flat-top current limits (down to 0.55 A);
+    # chirp-only campaigns never saturate, so anchor unobserved current ceiling near physical ~1.2 A.
+    has_sat_data = any(s.get("split", "") == "fit_steps" or "saturation" in str(s.get("name", "")) for s in use_segs)
+    if has_sat_data:
+        i_init = float(np.clip(1.15 * max_obs_i, 0.75, 2.25))
+        lo_imax = 0.55
+        w_ianchor = 0.0
+    else:
+        i_init = float(np.clip(max(1.22, 1.20 * max_obs_i), 1.15, 2.25))
+        lo_imax = 1.05
+        w_ianchor = 0.03
+    lo_e = np.array([0.0, 0.0, 0.0004, -0.15, -0.15, 0.25, 0.08, lo_imax, 0.000], dtype=np.float64)
     hi_e = np.array([32.0, 26.0, 0.0200, +0.15, +0.15, 5.50, 3.80, 2.50, 0.220], dtype=np.float64)
     x0_e = np.clip(np.array([best_d_cmd, best_lead, 0.004, ibp0, ibm0, cp0, cd0, i_init, 0.018], dtype=np.float64), lo_e, hi_e)
     stride_e = 4 if len(cache) > 6 else 2
@@ -222,7 +243,8 @@ def _fit_thumb_diff_stage_a_motor_space(
                 (ibm, qcm_l, dqcm_l, qm_s, dqm_s, em),
             ):
                 i_des = ib_m + cp * kpc_l * (qc_l - q_s) + cd * kdc_l * (dqc_l - dq_s)
-                lim = np.maximum(0.10 * imax, imax - kemf * np.abs(dq_s))
+                dq_mot = np.where(i_des >= 0.0, np.maximum(0.0, dq_s), np.maximum(0.0, -dq_s))
+                lim = np.maximum(0.12 * imax, imax - kemf * dq_mot)
                 i_sat = lim * np.tanh(i_des / np.maximum(lim, 1e-4))
                 if tau_e > 3e-4:
                     i_f = np.empty_like(i_sat)
@@ -235,12 +257,12 @@ def _fit_thumb_diff_stage_a_motor_space(
                 else:
                     i_f = i_sat
                 parts.append((i_f - eff_m)[::stride_e])
-        parts.append(np.array([0.02 * (kemf / 0.15)], dtype=np.float64))
+        parts.append(np.array([0.02 * (kemf / 0.15), w_ianchor * ((imax - i_init) / 0.35)], dtype=np.float64))
         return np.concatenate(parts)
 
     res_nl = least_squares(_res_diff_e, x0_e, bounds=(lo_e, hi_e), loss="soft_l1", f_scale=0.35, max_nfev=24, xtol=1e-3, ftol=1e-3)
     xf = np.clip(res_nl.x, lo_e, hi_e)
-    r_fin = _res_diff_e(xf)[:-1]
+    r_fin = _res_diff_e(xf)[:-2]
     rmse_a = float(np.sqrt(np.mean(r_fin**2)))
     ib_cmp = inv_s2 * (float(xf[3]) + float(xf[4]))
     ib_cmr = inv_s2 * (float(xf[3]) - float(xf[4]))
@@ -256,6 +278,7 @@ def _fit_thumb_diff_stage_a_motor_space(
         "i_max_neg_a": float(xf[7]),
         "k_emf_a_per_rads": float(xf[8]),
         "elec_openloop_rmse_a": rmse_a,
+        "has_sat_data": float(has_sat_data),
     }
     return {**common, "i_bias_a": ib_cmp}, {**common, "i_bias_a": ib_cmr}
 
@@ -284,9 +307,11 @@ def fit_stage_a_electrical(
             if jn in out:
                 continue
             ji = name_to_i[jn]
+            segs_jn = [s for s in segs if _seg_has_joint(s, jn)]
+            use_segs_jn = segs_jn if segs_jn else segs
             cache = []
             max_obs_i = 0.25
-            for seg in segs:
+            for seg in use_segs_jn:
                 t_rel = seg["t_state"] - seg["t_state"][0]
                 v = t_rel >= 0.20
                 ts = seg["t_state"][v]
@@ -302,7 +327,7 @@ def fit_stage_a_electrical(
                     ts, np.maximum(np.diff(ts), 1e-5), qm, dq_fd, eff,
                 ))
 
-            is_async_20hz = all(float(s.get("hz", 20.0)) < 35.0 for s in segs)
+            is_async_20hz = all(float(s.get("hz", 20.0)) < 35.0 for s in use_segs_jn)
             lead_grid = (14.0,) if is_async_20hz else (0.0, 6.0, 12.0, 16.0)
             best = None
             for lead_ms in lead_grid:
@@ -345,9 +370,17 @@ def fit_stage_a_electrical(
 
             _, best_d_cmd, best_lead, w_lin = best
             ib0, cp0, cd0 = [float(x) for x in w_lin]
-            i_init = float(np.clip(1.15 * max_obs_i, 0.70, 2.35))
+            has_sat_j = any(s.get("split", "") == "fit_steps" or "saturation" in str(s.get("name", "")) for s in use_segs_jn)
+            if has_sat_j:
+                i_init = float(np.clip(1.15 * max_obs_i, 0.70, 2.35))
+                lo_im_j = 0.50
+                w_ia_j = 0.0
+            else:
+                i_init = float(np.clip(max(1.05, 1.18 * max_obs_i), 0.95, 2.35))
+                lo_im_j = 0.85
+                w_ia_j = 0.02
 
-            lo_e = np.array([0.0, 0.0, 0.0004, -0.15, 0.25, 0.08, 0.50, 0.50, 0.000], dtype=np.float64)
+            lo_e = np.array([0.0, 0.0, 0.0004, -0.15, 0.25, 0.08, lo_im_j, lo_im_j, 0.000], dtype=np.float64)
             hi_e = np.array([32.0, 26.0, 0.0200, +0.15, 5.50, 3.80, 2.50, 2.50, 0.220], dtype=np.float64)
             x0_e = np.clip(
                 np.array([best_d_cmd, best_lead, 0.004, ib0, cp0, cd0, i_init, i_init, 0.018], dtype=np.float64),
@@ -371,9 +404,9 @@ def fit_stage_a_electrical(
                     else:
                         q_sh, dq_sh = qm, dq_fd
                     i_des = ib + cp * kpc_l * (qc_l - q_sh) + cd * kdc_l * (dqc_l - dq_sh)
-                    adq = np.abs(dq_sh)
-                    lp = np.maximum(0.10 * imp, imp - kemf * adq)
-                    ln = np.maximum(0.10 * imn, imn - kemf * adq)
+                    dq_mot = np.where(i_des >= 0.0, np.maximum(0.0, dq_sh), np.maximum(0.0, -dq_sh))
+                    lp = np.maximum(0.12 * imp, imp - kemf * dq_mot)
+                    ln = np.maximum(0.12 * imn, imn - kemf * dq_mot)
                     i_sat = np.where(
                         i_des >= 0.0,
                         lp * np.tanh(i_des / np.maximum(lp, 1e-4)),
@@ -390,12 +423,12 @@ def fit_stage_a_electrical(
                     else:
                         i_f = i_sat
                     parts.append((i_f - eff)[::stride_e])
-                parts.append(np.array([0.05 * (imp - imn), 0.02 * (kemf / 0.15)], dtype=np.float64))
+                parts.append(np.array([0.05 * (imp - imn), 0.02 * (kemf / 0.15), w_ia_j * ((0.5 * (imp + imn) - i_init) / 0.40)], dtype=np.float64))
                 return np.concatenate(parts)
 
             res_nl = least_squares(_res_elec, x0_e, bounds=(lo_e, hi_e), loss="soft_l1", f_scale=0.35, max_nfev=22, xtol=1e-3, ftol=1e-3)
             xf = np.clip(res_nl.x, lo_e, hi_e)
-            r_fin = _res_elec(xf)[:-2]
+            r_fin = _res_elec(xf)[:-3]
             out[jn] = {
                 "d_cmd_elec_ms": float(xf[0]),
                 "current_obs_lead_ms": float(xf[1]),
@@ -409,6 +442,7 @@ def fit_stage_a_electrical(
                 "i_max_neg_a": float(xf[7]),
                 "k_emf_a_per_rads": float(xf[8]),
                 "elec_openloop_rmse_a": float(np.sqrt(np.mean(r_fin**2))),
+                "has_sat_data": float(has_sat_j),
             }
     return out
 
@@ -440,8 +474,10 @@ def fit_stage_b1_inverse_seed(
         for jn in jnames:
             ji = name_to_i[jn]
             kt_nom, _ = motor_family_kt_prior(jn)
+            segs_jn = [s for s in segs if _seg_has_joint(s, jn)]
+            use_segs_jn = segs_jn if segs_jn else segs
             rows_X, rows_y = [], []
-            for seg in segs:
+            for seg in use_segs_jn:
                 t, q, eff = seg["t_state"], seg["q_meas"], seg["effort_a"]
                 v = np.gradient(q, t, axis=0)
                 stride = max(1, len(t) // 450)
@@ -609,6 +645,53 @@ def _parallel_coord_polish(
     return xb
 
 
+def _polish_subspace(
+    x_base: np.ndarray,
+    sub_idx: np.ndarray,
+    lo_full: np.ndarray,
+    hi_full: np.ndarray,
+    batch_score_fn: Any,
+    steps_frac: tuple[float, ...] = (0.045, 0.015, 0.005),
+) -> np.ndarray:
+    """Vectorized C-batch coordinate polish over an active parameter subspace `sub_idx`."""
+    def _sub_batch(u_mat: np.ndarray) -> np.ndarray:
+        x_mat = np.repeat(x_base[None, :], len(u_mat), axis=0)
+        x_mat[:, sub_idx] = u_mat
+        return batch_score_fn(x_mat)
+
+    u_best = _parallel_coord_polish(
+        x_base[sub_idx], lo_full[sub_idx], hi_full[sub_idx], _sub_batch, steps_frac=steps_frac
+    )
+    out = x_base.copy()
+    out[sub_idx] = u_best
+    return out
+
+
+def _slice_segs_for_joints(
+    segs: list[dict[str, Any]],
+    dqs: list[np.ndarray],
+    all_names: list[str],
+    sub_names: Sequence[str],
+) -> tuple[list[dict[str, Any]], list[np.ndarray]]:
+    """Slice 21-DoF segment tensors down to a single finger's joint columns for single-finger MjModel fitting."""
+    name_to_i = {n: i for i, n in enumerate(all_names)}
+    cols = np.array([name_to_i[jn] for jn in sub_names], dtype=np.int32)
+    out_segs: list[dict[str, Any]] = []
+    out_dqs: list[np.ndarray] = []
+    for s, dq in zip(segs, dqs):
+        s_sub = dict(s)
+        for k in ("q_cmd", "dq_cmd", "q_meas", "dq_meas", "effort_a"):
+            if k in s_sub and isinstance(s_sub[k], np.ndarray) and s_sub[k].ndim == 2:
+                s_sub[k] = s_sub[k][:, cols].copy()
+        for k in ("kp_cmd", "kd_cmd"):
+            v = s_sub.get(k)
+            if isinstance(v, np.ndarray) and v.ndim == 2:
+                s_sub[k] = v[:, cols].copy()
+        out_segs.append(s_sub)
+        out_dqs.append(dq[:, cols].copy())
+    return out_segs, out_dqs
+
+
 def _fit_finger_stage_b2a_c_batch(
     finger: str,
     model: mujoco.MjModel,
@@ -625,21 +708,23 @@ def _fit_finger_stage_b2a_c_batch(
     seed_base: int,
     n_threads: int,
     thumb_differential: bool,
+    only_mode: str = "all",
 ) -> dict[str, Any]:
-    """Serial-chain Stage B2-a for one finger powered by multi-thread C `pthread` batch rollouts."""
+    """Serial-chain Stage B2-a for one finger (or thumb sub-block) powered by C `pthread` batch rollouts."""
     name_to_i = {n: i for i, n in enumerate(policy_names)}
     act_ids = tuple(name_to_i[x] for x in FINGER_JOINTS[finger])
     pmap = {k: copy.copy(v) for k, v in base_params.items()}
     vecs_out: dict[str, np.ndarray] = {}
     diff_vec_out: np.ndarray | None = None
+    fitted_jnames: list[str] = []
 
-    if finger == "thumb" and thumb_differential:
+    if finger == "thumb" and thumb_differential and only_mode in ("all", "diff"):
         i0, i1 = name_to_i[THUMB_DIFF_PAIR[0]], name_to_i[THUMB_DIFF_PAIR[1]]
         loc0, loc1 = act_ids.index(i0), act_ids.index(i1)
         loc_pair = np.array([loc0, loc1], dtype=np.int32)
         idx_pair = np.array([i0, i1], dtype=np.int32)
 
-        plan_t = [i for i, s in enumerate(segs_all) if s.get("plan") == "planT"]
+        plan_t = [i for i, s in enumerate(segs_all) if _seg_has_joint(s, THUMB_DIFF_PAIR[0], "planT")]
         segs_t = [segs_all[i] for i in plan_t] if plan_t else segs_all
         dq_t = [dq_all[i] for i in plan_t] if plan_t else dq_all
         dq0_t = [d[0] for d in dq_t]
@@ -694,12 +779,14 @@ def _fit_finger_stage_b2a_c_batch(
                     if bad:
                         losses[ci] = 5.0
                         continue
+                    w_icr_d = 0.0 if er0.get("has_sat_data", 0.0) > 0.5 else 2.5e-3
                     reg = (
                         3.5e-3 * ((float(xc[0]) - math.log(kt_nom)) / kt_sig) ** 2
                         + 1.0e-3 * float(xc[4] ** 2)
                         + 0.025 * (float(xc[2]) ** 2)
                         + 3.5e-3 * (float(xc[18]) ** 2)
                         + 2.0e-3 * float(xc[19] ** 2 + xc[20] ** 2)
+                        + w_icr_d * (((float(xc[6]) - 0.92) / 0.10) ** 2)
                         + 2.5e-4 * (((float(xc[3]) - d_prior_diff) / 6.0) ** 2)
                     )
                     i_hub = _pseudo_huber_rmse(np.concatenate(hub_i_list), delta=0.35)
@@ -722,50 +809,31 @@ def _fit_finger_stage_b2a_c_batch(
         x0[3] = float(d0_cands[int(np.argmin(_score_diff_fine(x0_mat)))])
         x0[6] = 0.94
 
+        tot_diff_gens = max(2, int(cma_gens) + 2)
         x_cma, _, _ = run_cmaes(
             lambda xd: float(_score_diff_fine(xd[None, :])[0]),
             x0, LO_DIFF, HI_DIFF,
-            generations=cma_gens + 2, popsize=12, sigma0=0.20, seed=seed_base + 90,
+            generations=tot_diff_gens, popsize=12, sigma0=0.20, seed=seed_base + 90,
             batch_loss_fn=_score_diff_fine,
         )
 
-        best_d_state = [float(_score_diff_fine(x_cma[None, :])[0]), x_cma[POWELL_DIFF_IDX].copy(), 0]
-
-        class _DiffBudgetDone(Exception):
-            pass
-
-        def _sub_diff(u_sub: np.ndarray) -> float:
-            if best_d_state[2] >= 120:
-                raise _DiffBudgetDone
-            best_d_state[2] += 1
-            uc = np.clip(u_sub, LO_DIFF[POWELL_DIFF_IDX], HI_DIFF[POWELL_DIFF_IDX])
-            xf = x_cma.copy()
-            xf[POWELL_DIFF_IDX] = uc
-            lv = float(_score_diff_fine(xf[None, :])[0])
-            if lv < best_d_state[0]:
-                best_d_state[0] = lv
-                best_d_state[1] = uc.copy()
-            return lv
-
-        try:
-            minimize(
-                _sub_diff, x_cma[POWELL_DIFF_IDX], method="Powell",
-                bounds=list(zip(LO_DIFF[POWELL_DIFF_IDX], HI_DIFF[POWELL_DIFF_IDX])),
-                options={"maxiter": 1, "ftol": 3e-4, "xtol": 5e-3},
-            )
-        except _DiffBudgetDone:
-            pass
-        diff_vec_out = x_cma.copy()
-        diff_vec_out[POWELL_DIFF_IDX] = best_d_state[1]
+        diff_vec_out = _polish_subspace(
+            x_cma, POWELL_DIFF_IDX, LO_DIFF, HI_DIFF, _score_diff_fine, steps_frac=(0.050, 0.018, 0.006)
+        )
         _apply_diff_phys(diff_vec_out, er0, er1, pmap)
+        fitted_jnames.extend(THUMB_DIFF_PAIR)
 
-    std_joints = [jn for jn in FINGER_JOINTS[finger] if not (thumb_differential and jn in THUMB_DIFF_PAIR)]
+    std_joints = (
+        []
+        if only_mode == "diff"
+        else [jn for jn in FINGER_JOINTS[finger] if not (thumb_differential and jn in THUMB_DIFF_PAIR)]
+    )
     for jl, jn in enumerate(std_joints):
         ji = name_to_i[jn]
         loc_j = act_ids.index(ji)
         segs_j, dq_j = segs_all, dq_all
         if finger == "thumb":
-            plan_d = [i for i, s in enumerate(segs_all) if s.get("plan") == "planD"]
+            plan_d = [i for i, s in enumerate(segs_all) if _seg_has_joint(s, jn, "planD")]
             if plan_d:
                 segs_j, dq_j = [segs_all[i] for i in plan_d], [dq_all[i] for i in plan_d]
         dq0_j = [d[0] for d in dq_j]
@@ -817,6 +885,7 @@ def _fit_finger_stage_b2a_c_batch(
                     if bad:
                         losses[ci] = 5.0
                         continue
+                    w_icr_j = 0.0 if er.get("has_sat_data", 0.0) > 0.5 else 2.5e-3
                     reg = (
                         3.5e-3 * ((math.log(pj.k_t_nm_per_a / kt_nom) / kt_sig) ** 2)
                         + 4e-4 * float(xm[2] ** 2 + xm[3] ** 2)
@@ -824,6 +893,7 @@ def _fit_finger_stage_b2a_c_batch(
                         + 0.025 * (pj.b_mech_nm_s_per_rad ** 2)
                         + 3.5e-3 * (pj.mu_load ** 2)
                         + 2.0e-3 * (pj.k_elast_quad_nm_per_rad2 ** 2)
+                        + w_icr_j * (((pj.i_cont_ratio - 0.92) / 0.10) ** 2)
                         + 2.5e-4 * (((pj.delay_ms - d_prior_j) / 6.0) ** 2)
                     )
                     i_hub = _pseudo_huber_rmse(np.concatenate(hub_i_list), delta=0.35)
@@ -846,49 +916,26 @@ def _fit_finger_stage_b2a_c_batch(
         x0[12] = float(d0_cands[int(np.argmin(_score_1j_fine(x0_mat)))])
         x0[15] = 0.94
 
+        tot_1j_gens = max(2, int(cma_gens))
         x_cma, _, _ = run_cmaes(
             lambda xm: float(_score_1j_fine(xm[None, :])[0]),
             x0, LO_1J, HI_1J,
-            generations=cma_gens, popsize=12, sigma0=0.20, seed=seed_base + jl,
+            generations=tot_1j_gens, popsize=12, sigma0=0.20, seed=seed_base + jl,
             batch_loss_fn=_score_1j_fine,
         )
 
-        best_1j_state = [float(_score_1j_fine(x_cma[None, :])[0]), x_cma[POWELL_1J_IDX].copy(), 0]
-
-        class _JointBudgetDone(Exception):
-            pass
-
-        def _sub_1j(u_sub: np.ndarray) -> float:
-            if best_1j_state[2] >= 105:
-                raise _JointBudgetDone
-            best_1j_state[2] += 1
-            uc = np.clip(u_sub, LO_1J[POWELL_1J_IDX], HI_1J[POWELL_1J_IDX])
-            xf = x_cma.copy()
-            xf[POWELL_1J_IDX] = uc
-            lv = float(_score_1j_fine(xf[None, :])[0])
-            if lv < best_1j_state[0]:
-                best_1j_state[0] = lv
-                best_1j_state[1] = uc.copy()
-            return lv
-
-        try:
-            minimize(
-                _sub_1j, x_cma[POWELL_1J_IDX], method="Powell",
-                bounds=list(zip(LO_1J[POWELL_1J_IDX], HI_1J[POWELL_1J_IDX])),
-                options={"maxiter": 1, "ftol": 3e-4, "xtol": 5e-3},
-            )
-        except _JointBudgetDone:
-            pass
-        xb = x_cma.copy()
-        xb[POWELL_1J_IDX] = best_1j_state[1]
+        xb = _polish_subspace(
+            x_cma, POWELL_1J_IDX, LO_1J, HI_1J, _score_1j_fine, steps_frac=(0.050, 0.018, 0.006)
+        )
         _apply_1j_phys(jn, xb, er, pmap)
         vecs_out[jn] = xb
+        fitted_jnames.append(jn)
 
     return {
         "finger": finger,
         "vecs": vecs_out,
         "diff_vec": diff_vec_out,
-        "params": {jn: pmap[jn] for jn in FINGER_JOINTS[finger]},
+        "params": {jn: pmap[jn] for jn in fitted_jnames},
     }
 
 
@@ -1006,6 +1053,8 @@ def polish_block_gn(
                 priors.append(sc * 0.012 * math.log(p.c_p_a_per_unit_rad / max(1e-4, elec_map[jn]["c_p_a_per_unit_rad"])))
                 priors.append(sc * 0.045 * p.mu_load)
                 priors.append(sc * 0.030 * p.k_elast_quad_nm_per_rad2)
+                if elec_map[jn].get("has_sat_data", 0.0) <= 0.5:
+                    priors.append(sc * 0.035 * ((p.i_cont_ratio - 0.92) / 0.10))
             parts.append(np.asarray(priors, dtype=np.float64))
             res_vecs.append(np.concatenate(parts))
         return res_vecs
@@ -1106,24 +1155,42 @@ def _fit_stage_c_residual_c_batch(
     segs: list[dict[str, Any]],
     dq_fds: list[np.ndarray],
     *,
+    val_segs_ext: list[dict[str, Any]] | None = None,
+    val_dq_fds_ext: list[np.ndarray] | None = None,
     thumb_differential: bool,
     n_threads: int,
 ) -> tuple[tuple[float, ...], bool]:
     """Stage C: Validation-gated 8-basis bounded Lipschitz residual head using C-batch Jacobian."""
-    tr_idx = [i for i, s in enumerate(segs) if s.get("split", "") in ("fit_quasistatic", "fit_chirp", "fit_steps")]
-    va_idx = [i for i, s in enumerate(segs) if s.get("split", "") in ("fit_multigain", "fit_50hz_velff", "validation")]
-    if not tr_idx or not va_idx:
+    act_fit_idx = [i for i, s in enumerate(segs) if _seg_has_joint(s, jn)]
+    if not act_fit_idx:
         return (0.0,) * 8, False
+    segs_j = [segs[i] for i in act_fit_idx]
+    dq_j = [dq_fds[i] for i in act_fit_idx]
+
+    if val_segs_ext:
+        act_va_idx = [i for i, s in enumerate(val_segs_ext) if _seg_has_joint(s, jn)]
+    else:
+        act_va_idx = []
+
+    if val_segs_ext and val_dq_fds_ext and act_va_idx:
+        tr_segs = segs_j
+        tr_dq0 = [d[0] for d in dq_j]
+        va_segs = [val_segs_ext[i] for i in act_va_idx]
+        va_dq0 = [val_dq_fds_ext[i][0] for i in act_va_idx]
+    else:
+        tr_idx = [i for i, s in enumerate(segs_j) if s.get("split", "") in ("fit_quasistatic", "fit_chirp", "fit_steps")]
+        va_idx = [i for i, s in enumerate(segs_j) if s.get("split", "") in ("fit_multigain", "fit_50hz_velff", "validation")]
+        if not tr_idx or not va_idx:
+            return (0.0,) * 8, False
+        tr_segs = [segs_j[i] for i in tr_idx]
+        tr_dq0 = [dq_j[i][0] for i in tr_idx]
+        va_segs = [segs_j[i] for i in va_idx]
+        va_dq0 = [dq_j[i][0] for i in va_idx]
 
     name_to_i = {n: i for i, n in enumerate(policy_names)}
     act_ids = tuple(name_to_i[x] for x in FINGER_JOINTS[finger])
     ji = name_to_i[jn]
     loc_j = act_ids.index(ji)
-
-    tr_segs = [segs[i] for i in tr_idx]
-    tr_dq0 = [dq_fds[i][0] for i in tr_idx]
-    va_segs = [segs[i] for i in va_idx]
-    va_dq0 = [dq_fds[i][0] for i in va_idx]
 
     cap_nm = float(min(0.045, 0.12 * base_params[jn].k_t_nm_per_a * max(base_params[jn].i_max_pos_a, base_params[jn].i_max_neg_a)))
 
@@ -1199,6 +1266,7 @@ def _fit_stage_c_residual_c_batch(
 def fit_unified_21dof(
     fit_by_finger: dict[str, list[dict[str, Any]]],
     *,
+    val_by_finger: dict[str, list[dict[str, Any]]] | None = None,
     xml_path: Path | str | None = None,
     policy_names: list[str] | tuple[str, ...] = POLICY_JOINT_NAMES,
     serial_number: str = "unknown",
@@ -1262,28 +1330,68 @@ def fit_unified_21dof(
         for fg, segs in fit_by_finger.items()
     }
 
+    # Pre-compile machine-precision (< 1.5e-14 rad) single-finger submodels (`nv=4..5` instead of `21`) once on main thread
+    dt_coarse = max(float(dt), 0.004)
+    fg_names_map: dict[str, list[str]] = {}
+    fg_sub_model: dict[str, mujoco.MjModel] = {}
+    fg_sub_coarse: dict[str, mujoco.MjModel] = {}
+    fg_sub_idx: dict[str, dict[str, np.ndarray]] = {}
+    fg_fit_sub: dict[str, list[dict[str, Any]]] = {}
+    fg_dq_sub: dict[str, list[np.ndarray]] = {}
+    for fg in FINGER_ORDER:
+        if not fit_by_finger.get(fg):
+            continue
+        sub_j = [jn for jn in FINGER_JOINTS[fg] if jn in jnames]
+        if len(sub_j) != len(FINGER_JOINTS[fg]):
+            fg_names_map[fg] = jnames
+            fg_sub_model[fg] = model_fit
+            fg_sub_coarse[fg] = compile_revo3_model(xml_path, align_hw_limits=True, dt=dt_coarse)
+            fg_sub_idx[fg] = idx_map
+            fg_fit_sub[fg] = fit_by_finger[fg]
+            fg_dq_sub[fg] = dq_by_finger[fg]
+        else:
+            fg_names_map[fg] = sub_j
+            fg_sub_model[fg] = compile_revo3_model(xml_path, align_hw_limits=True, dt=dt, keep_joints=sub_j)
+            fg_sub_coarse[fg] = compile_revo3_model(xml_path, align_hw_limits=True, dt=dt_coarse, keep_joints=sub_j)
+            fg_sub_idx[fg] = build_model_index(fg_sub_model[fg], sub_j)
+            fg_fit_sub[fg], fg_dq_sub[fg] = _slice_segs_for_joints(fit_by_finger[fg], dq_by_finger[fg], jnames, sub_j)
+
     t_b2a = time.perf_counter()
     base_vecs: dict[str, np.ndarray] = {}
     diff_base_vec: np.ndarray | None = None
-    active_fgs = [(idx_f, fg) for idx_f, fg in enumerate(FINGER_ORDER) if fit_by_finger.get(fg)]
-    n_f_par = max(1, min(len(active_fgs), n_workers // 2 or 1))
+    b2a_tasks: list[tuple[int, str, str]] = []
+    if fit_by_finger.get("thumb"):
+        thumb_jointly_excited = any(
+            _seg_has_joint(s, THUMB_DIFF_PAIR[0]) and _seg_has_joint(s, "right_thumb_MCP_joint")
+            for s in fit_by_finger["thumb"]
+        )
+        if thumb_differential and not thumb_jointly_excited:
+            b2a_tasks.append((0, "thumb", "diff"))
+            b2a_tasks.append((1, "thumb", "std"))
+        else:
+            b2a_tasks.append((0, "thumb", "all"))
+    for idx_f, fg in enumerate(FINGER_ORDER):
+        if fg != "thumb" and fit_by_finger.get(fg):
+            b2a_tasks.append((idx_f + 2, fg, "all"))
+
+    n_f_par = max(1, min(3, len(b2a_tasks), n_workers // 4 or 1))
     nt_per_f = max(2, n_workers // n_f_par)
 
-    def _run_one_finger_b2a(item: tuple[int, str]) -> dict[str, Any]:
-        idx_f, fg = item
-        m_priv = compile_revo3_model(xml_path, align_hw_limits=True, dt=dt)
-        mc_priv = compile_revo3_model(xml_path, align_hw_limits=True, dt=max(float(dt), 0.004))
-        idx_priv = build_model_index(m_priv, jnames)
-        pm_snap = {k: copy.copy(v) for k, v in params_map.items()}
+    def _run_one_finger_b2a(item: tuple[int, str, str]) -> dict[str, Any]:
+        idx_f, fg, omode = item
+        m_priv = copy.deepcopy(fg_sub_model[fg])
+        mc_priv = copy.deepcopy(fg_sub_coarse[fg])
+        sub_j = fg_names_map[fg]
+        pm_snap = {k: copy.copy(params_map[k]) for k in sub_j}
         return _fit_finger_stage_b2a_c_batch(
-            fg, m_priv, mc_priv, idx_priv, jnames, pm_snap, elec_map, inv_seed,
-            fit_by_finger[fg], dq_by_finger[fg],
+            fg, m_priv, mc_priv, fg_sub_idx[fg], sub_j, pm_snap, elec_map, inv_seed,
+            fg_fit_sub[fg], fg_dq_sub[fg],
             cma_gens=cma_gens, seed_base=500 + 10 * idx_f,
-            n_threads=nt_per_f, thumb_differential=thumb_differential,
+            n_threads=nt_per_f, thumb_differential=thumb_differential, only_mode=omode,
         )
 
     with ThreadPoolExecutor(max_workers=n_f_par) as ex_f:
-        b2a_results = list(ex_f.map(_run_one_finger_b2a, active_fgs))
+        b2a_results = list(ex_f.map(_run_one_finger_b2a, b2a_tasks))
 
     for res in b2a_results:
         base_vecs.update(res["vecs"])
@@ -1293,7 +1401,7 @@ def fit_unified_21dof(
     t_b2a_s = time.perf_counter() - t_b2a
     if verbose:
         print(
-            f"  [Stage B2-a] 2-level C-pthread batch serial-chain CMA-ES+Powell done in {t_b2a_s:.1f}s | "
+            f"  [Stage B2-a] 2-level C-pthread coarse-to-fine CMA-ES + C-batch polish done in {t_b2a_s:.1f}s | "
             f"mean delay={np.mean([p.delay_ms for p in params_map.values()]):.1f} ms",
             flush=True,
         )
@@ -1311,18 +1419,20 @@ def fit_unified_21dof(
     for bname, fg, bjoints, mode, sd in blocks:
         if not fit_by_finger.get(fg):
             continue
-        segs_b, dqs_b = fit_by_finger[fg], dq_by_finger[fg]
+        segs_b, dqs_b = fg_fit_sub[fg], fg_dq_sub[fg]
         if bname == "thumb_dist":
-            idx_f = [i for i, s in enumerate(segs_b) if s.get("plan") == "planD"]
+            idx_f = [i for i, s in enumerate(segs_b) if _seg_has_joint(s, "right_thumb_MCP_joint", "planD")]
             if idx_f:
                 segs_b, dqs_b = [segs_b[i] for i in idx_f], [dqs_b[i] for i in idx_f]
         elif bname == "thumb_diff":
-            idx_f = [i for i, s in enumerate(segs_b) if s.get("plan") == "planT"]
+            idx_f = [i for i, s in enumerate(segs_b) if _seg_has_joint(s, THUMB_DIFF_PAIR[0], "planT")]
             if idx_f:
                 segs_b, dqs_b = [segs_b[i] for i in idx_f], [dqs_b[i] for i in idx_f]
+        sub_j = fg_names_map[fg]
+        pm_sub = {k: params_map[k] for k in sub_j}
         fitted_b, pdr_b, _ = polish_block_gn(
             bname, fg, bjoints, mode, base_vecs, diff_base_vec, segs_b, dqs_b,
-            model_fit, idx_map, jnames, params_map, elec_map,
+            fg_sub_model[fg], fg_sub_idx[fg], sub_j, pm_sub, elec_map,
             thumb_differential=thumb_differential, workers=n_workers, max_nfev=gn_nfev, seed=sd, verbose=verbose,
         )
         params_map.update(fitted_b)
@@ -1338,17 +1448,31 @@ def fit_unified_21dof(
             for jn in jnames
             if fit_by_finger.get(next(f for f, jls in FINGER_JOINTS.items() if jn in jls))
         ]
-        n_c_par = max(1, min(6, len(c_tasks), n_workers // 3 or 1))
+        n_c_par = max(1, min(4, len(c_tasks), n_workers // 4 or 1))
         nt_per_c = max(2, n_workers // n_c_par)
         pm_frozen = {k: copy.copy(v) for k, v in params_map.items()}
 
+        fg_val_sub: dict[str, list[dict[str, Any]]] = {}
+        fg_val_dq_sub: dict[str, list[np.ndarray]] = {}
+        if val_by_finger:
+            for fg, v_segs in val_by_finger.items():
+                if v_segs and fg in fg_names_map:
+                    v_dqs = [np.gradient(s["q_meas"], s["t_state"], axis=0) for s in v_segs]
+                    if fg_names_map[fg] == jnames:
+                        fg_val_sub[fg], fg_val_dq_sub[fg] = v_segs, v_dqs
+                    else:
+                        fg_val_sub[fg], fg_val_dq_sub[fg] = _slice_segs_for_joints(v_segs, v_dqs, jnames, fg_names_map[fg])
+
         def _run_one_joint_c(item: tuple[str, str]) -> tuple[str, tuple[float, ...], bool]:
             jn_c, fg_c = item
-            m_priv = compile_revo3_model(xml_path, align_hw_limits=True, dt=dt)
-            idx_priv = build_model_index(m_priv, jnames)
+            m_priv = copy.deepcopy(fg_sub_model[fg_c])
+            sub_j = fg_names_map[fg_c]
+            pm_sub_c = {k: copy.copy(pm_frozen[k]) for k in sub_j}
             w8_c, acc_c = _fit_stage_c_residual_c_batch(
-                jn_c, fg_c, m_priv, idx_priv, jnames, pm_frozen,
-                fit_by_finger[fg_c], dq_by_finger[fg_c],
+                jn_c, fg_c, m_priv, fg_sub_idx[fg_c], sub_j, pm_sub_c,
+                fg_fit_sub[fg_c], fg_dq_sub[fg_c],
+                val_segs_ext=fg_val_sub.get(fg_c) if val_by_finger else None,
+                val_dq_fds_ext=fg_val_dq_sub.get(fg_c) if val_by_finger else None,
                 thumb_differential=thumb_differential, n_threads=nt_per_c,
             )
             return jn_c, w8_c, acc_c
@@ -1374,6 +1498,8 @@ def fit_unified_21dof(
         "stage_b2b_gn_s": round(t_b2b_s, 1),
         "stage_c_s": round(t_c_s, 1),
         "residual_accepted": n_res_acc,
+        "cma_gens": int(cma_gens),
+        "gn_nfev": int(gn_nfev),
     }
     cfg = UnifiedConfig(
         side="right",
@@ -1415,6 +1541,26 @@ def evaluate_config_on_segments(
             dq_init=dq_fd[0], use_residual_head=use_residual_head, active_joint_ids=act_ids,
         )
         v = (ts - ts[0]) >= 0.25
+        if not (np.all(np.isfinite(q_s)) and np.all(np.isfinite(dq_s)) and np.all(np.isfinite(i_s))):
+            nan_v = float("nan")
+            out[sname] = {
+                "rmse_deg": nan_v,
+                "p95_deg": nan_v,
+                "max_deg": nan_v,
+                "dq_rmse_dps": nan_v,
+                "current_rmse_ma": nan_v,
+                "current_r2": nan_v,
+                "per_joint": {
+                    config.joint_names[ji]: {
+                        "rmse_deg": nan_v,
+                        "p95_deg": nan_v,
+                        "max_deg": nan_v,
+                        "current_rmse_ma": nan_v,
+                    }
+                    for ji in act_ids
+                },
+            }
+            continue
         eq_deg = np.rad2deg(q_s[v][:, act_ids] - seg["q_meas"][v][:, act_ids])
         edq_dps = np.rad2deg(dq_s[v][:, act_ids] - seg["dq_meas"][v][:, act_ids])
         ei_ma = 1000.0 * (i_s[v][:, act_ids] - seg["effort_a"][v][:, act_ids])
@@ -1517,18 +1663,27 @@ def run_fit_pipeline(
         cfg.metadata["benchmark_scoreboard_12p5ms"] = {g: summarize_split_metrics(ev_12ms, sl) for g, sl in groups.items()}
     else:
         fit_by_finger, val_by_finger, ho_by_finger = load_manifest_dataset(single_ds)
+        serial = extract_manifest_serial(single_ds)
         cfg, _ = fit_unified_21dof(
-            fit_by_finger, xml_path=xml_path, serial_number=single_ds.name,
-            dt=dt, workers=workers, cma_gens=min(cma_gens, 10), gn_nfev=min(gn_nfev, 7), run_stage_c=False,
+            fit_by_finger, val_by_finger=val_by_finger, xml_path=xml_path, serial_number=serial,
+            dt=dt, workers=workers, cma_gens=cma_gens, gn_nfev=gn_nfev, run_stage_c=True,
         )
         ho_segs = {s["name"]: s for sl in ho_by_finger.values() for s in sl}
         va_segs = {s["name"]: s for sl in val_by_finger.values() for s in sl}
         if ho_segs:
-            ev_ho = evaluate_config_on_segments(cfg, ho_segs, xml_path=xml_path, dt=0.001, use_residual_head=False)
-            cfg.metadata["heldout_gain_summary"] = summarize_split_metrics(ev_ho, list(ev_ho.keys()))
+            ev_ho_1 = evaluate_config_on_segments(cfg, ho_segs, xml_path=xml_path, dt=0.001)
+            ev_ho_2 = evaluate_config_on_segments(cfg, ho_segs, xml_path=xml_path, dt=0.002)
+            ev_ho_12 = evaluate_config_on_segments(cfg, ho_segs, xml_path=xml_path, dt=0.0125)
+            cfg.metadata["heldout_gain_summary"] = summarize_split_metrics(ev_ho_1, list(ev_ho_1.keys()))
+            cfg.metadata["heldout_gain_summary_2ms"] = summarize_split_metrics(ev_ho_2, list(ev_ho_2.keys()))
+            cfg.metadata["heldout_gain_summary_12p5ms"] = summarize_split_metrics(ev_ho_12, list(ev_ho_12.keys()))
         if va_segs:
-            ev_va = evaluate_config_on_segments(cfg, va_segs, xml_path=xml_path, dt=0.001, use_residual_head=False)
-            cfg.metadata["validation_summary"] = summarize_split_metrics(ev_va, list(ev_va.keys()))
+            ev_va_1 = evaluate_config_on_segments(cfg, va_segs, xml_path=xml_path, dt=0.001)
+            ev_va_2 = evaluate_config_on_segments(cfg, va_segs, xml_path=xml_path, dt=0.002)
+            ev_va_12 = evaluate_config_on_segments(cfg, va_segs, xml_path=xml_path, dt=0.0125)
+            cfg.metadata["validation_summary"] = summarize_split_metrics(ev_va_1, list(ev_va_1.keys()))
+            cfg.metadata["validation_summary_2ms"] = summarize_split_metrics(ev_va_2, list(ev_va_2.keys()))
+            cfg.metadata["validation_summary_12p5ms"] = summarize_split_metrics(ev_va_12, list(ev_va_12.keys()))
 
     exported = export_all_assets(
         cfg, out_dir, xml_path=xml_path, usd_path=usd_path,

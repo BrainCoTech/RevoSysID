@@ -1,0 +1,103 @@
+{
+  "version": "1.2.1",
+  "greybox_2ms": {
+    "unseen_holdout_5finger": {
+      "rmse_deg": 1.018,
+      "p95_deg": 2.071,
+      "max_deg": 4.525,
+      "dq_rmse_dps": 76.78,
+      "current_rmse_ma": 109.5,
+      "current_r2": 0.3615
+    },
+    "unseen_ood_fast_steps": {
+      "rmse_deg": 0.897,
+      "p95_deg": 1.346,
+      "max_deg": 15.939,
+      "dq_rmse_dps": 58.51,
+      "current_rmse_ma": 107.5,
+      "current_r2": 0.3461
+    },
+    "unseen_ood_damped_gain": {
+      "rmse_deg": 1.398,
+      "p95_deg": 3.09,
+      "max_deg": 7.863,
+      "dq_rmse_dps": 71.17,
+      "current_rmse_ma": 112.4,
+      "current_r2": 0.2403
+    },
+    "unseen_ood_backlash": {
+      "rmse_deg": 0.578,
+      "p95_deg": 1.226,
+      "max_deg": 4.084,
+      "dq_rmse_dps": 50.96,
+      "current_rmse_ma": 96.1,
+      "current_r2": 0.2704
+    },
+    "fit_multigain": {
+      "rmse_deg": 1.32,
+      "p95_deg": 2.939,
+      "max_deg": 9.416,
+      "dq_rmse_dps": 68.71,
+      "current_rmse_ma": 108.4,
+      "current_r2": 0.3529
+    }
+  },
+  "greybox_12p5ms": {
+    "unseen_holdout_5finger": {
+      "rmse_deg": 1.142,
+      "p95_deg": 2.403,
+      "max_deg": 5.207,
+      "dq_rmse_dps": 77.65,
+      "current_rmse_ma": 114.7,
+      "current_r2": 0.2997
+    },
+    "unseen_ood_fast_steps": {
+      "rmse_deg": 1.002,
+      "p95_deg": 1.73,
+      "max_deg": 16.158,
+      "dq_rmse_dps": 62.33,
+      "current_rmse_ma": 100.4,
+      "current_r2": 0.4289
+    },
+    "unseen_ood_damped_gain": {
+      "rmse_deg": 1.562,
+      "p95_deg": 3.518,
+      "max_deg": 7.583,
+      "dq_rmse_dps": 71.84,
+      "current_rmse_ma": 115.2,
+      "current_r2": 0.2021
+    },
+    "unseen_ood_backlash": {
+      "rmse_deg": 0.61,
+      "p95_deg": 1.317,
+      "max_deg": 4.982,
+      "dq_rmse_dps": 51.08,
+      "current_rmse_ma": 99.2,
+      "current_r2": 0.2216
+    },
+    "fit_multigain": {
+      "rmse_deg": 1.406,
+      "p95_deg": 3.193,
+      "max_deg": 9.157,
+      "dq_rmse_dps": 70.0,
+      "current_rmse_ma": 108.7,
+      "current_r2": 0.3493
+    }
+  },
+  "native_xml_delayed_2ms_holdout": {
+    "rmse_deg": 0.963,
+    "p95_deg": 1.91,
+    "max_deg": 4.504,
+    "dq_rmse_dps": 74.66,
+    "current_rmse_ma": null,
+    "current_r2": null
+  },
+  "native_xml_delayed_12p5ms_holdout": {
+    "rmse_deg": 1.143,
+    "p95_deg": 2.322,
+    "max_deg": 5.378,
+    "dq_rmse_dps": 76.2,
+    "current_rmse_ma": null,
+    "current_r2": null
+  }
+}

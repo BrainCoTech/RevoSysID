@@ -20,26 +20,38 @@ import ctypes
 import hashlib
 import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from typing import Any
+
+from .paths import package_dir, user_cache_dir
 
 _C_SOURCE = r"""
 #include <mujoco/mujoco.h>
 #include <math.h>
-#include <pthread.h>
 #include <stddef.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#define REVO3_EXPORT __declspec(dllexport)
+#else
+#include <pthread.h>
+#define REVO3_EXPORT
+#endif
 
 static inline double clipd(double x, double lo, double hi) {
     return x < lo ? lo : (x > hi ? hi : x);
 }
 
-void rollout_unified_fusion_c(
+REVO3_EXPORT void rollout_unified_fusion_c(
     mjModel* m, mjData* d,
     int n_sim, int k_act,
     int has_diff, int diff_c0, int diff_c1,
+    const double* t_diff,
     const int* qadr, const int* dof, const int* aid,
     const double* qc_flat, const double* dqc_flat,
     const double* kpc_flat, const double* kdc_flat,
@@ -56,10 +68,16 @@ void rollout_unified_fusion_c(
     const double* rcap, const double* rw_flat, const int* has_res,
     double* q_out, double* dq_out, double* i_out
 ) {
+    if (n_sim <= 0 || k_act <= 0 || k_act > 32) {
+        return;
+    }
     const double dt = m->opt.timestep;
     const double inv_3 = 1.0 / 3.0;
     const double pi_c = 3.14159265358979323846;
-    const double inv_sqrt2 = 0.70710678118654752440;
+    const double T00 = t_diff ? t_diff[0] : 0.70710678118654752440;
+    const double T01 = t_diff ? t_diff[1] : 0.70710678118654752440;
+    const double T10 = t_diff ? t_diff[2] : 0.70710678118654752440;
+    const double T11 = t_diff ? t_diff[3] : -0.70710678118654752440;
 
     double q_prev[32];
     double z_play[32];
@@ -70,6 +88,7 @@ void rollout_unified_fusion_c(
     int use_th[32];
 
     for (int c = 0; c < k_act; ++c) {
+        m->actuator_forcelimited[aid[c]] = 0;
         z_play[c] = 0.0;
         s_therm[c] = 0.0;
         const double i_avg = 0.5 * (imp[c] + imn[c]);
@@ -108,18 +127,18 @@ void rollout_unified_fusion_c(
         const double q0_1 = d->qpos[qadr[diff_c1]];
         const double dq0_0 = d->qvel[dof[diff_c0]];
         const double dq0_1 = d->qvel[dof[diff_c1]];
-        const double qp = inv_sqrt2 * (q0_0 + q0_1);
-        const double qm = inv_sqrt2 * (q0_0 - q0_1);
-        const double dqp = inv_sqrt2 * (dq0_0 + dq0_1);
-        const double dqm = inv_sqrt2 * (dq0_0 - dq0_1);
-        const double qcp = inv_sqrt2 * (qc_flat[diff_c0] + qc_flat[diff_c1]);
-        const double qcm = inv_sqrt2 * (qc_flat[diff_c0] - qc_flat[diff_c1]);
-        const double dqcp = inv_sqrt2 * (dqc_flat[diff_c0] + dqc_flat[diff_c1]);
-        const double dqcm = inv_sqrt2 * (dqc_flat[diff_c0] - dqc_flat[diff_c1]);
+        const double qp = T00 * q0_0 + T01 * q0_1;
+        const double qm = T10 * q0_0 + T11 * q0_1;
+        const double dqp = T00 * dq0_0 + T01 * dq0_1;
+        const double dqm = T10 * dq0_0 + T11 * dq0_1;
+        const double qcp = T00 * qc_flat[diff_c0] + T01 * qc_flat[diff_c1];
+        const double qcm = T10 * qc_flat[diff_c0] + T11 * qc_flat[diff_c1];
+        const double dqcp = T00 * dqc_flat[diff_c0] + T01 * dqc_flat[diff_c1];
+        const double dqcm = T10 * dqc_flat[diff_c0] + T11 * dqc_flat[diff_c1];
         const double kp_m = 0.5 * (kpc_flat[diff_c0] + kpc_flat[diff_c1]);
         const double kd_m = 0.5 * (kdc_flat[diff_c0] + kdc_flat[diff_c1]);
-        const double ib_p = inv_sqrt2 * (ib[diff_c0] + ib[diff_c1]);
-        const double ib_m = inv_sqrt2 * (ib[diff_c0] - ib[diff_c1]);
+        const double ib_p = T00 * ib[diff_c0] + T01 * ib[diff_c1];
+        const double ib_m = T10 * ib[diff_c0] + T11 * ib[diff_c1];
 
         q_prev[diff_c0] = qp;
         q_prev[diff_c1] = qm;
@@ -127,8 +146,8 @@ void rollout_unified_fusion_c(
         const double idm = ib_m + cp[diff_c1] * kp_m * (qcm - qm) + cd[diff_c1] * kd_m * (vmult[diff_c1] * dqcm - dqm);
         i_act[diff_c0] = clipd(idp, -imn[diff_c0], imp[diff_c0]);
         i_act[diff_c1] = clipd(idm, -imn[diff_c1], imp[diff_c1]);
-        i_out[diff_c0] = inv_sqrt2 * (i_act[diff_c0] + i_act[diff_c1]);
-        i_out[diff_c1] = inv_sqrt2 * (i_act[diff_c0] - i_act[diff_c1]);
+        i_out[diff_c0] = T00 * i_act[diff_c0] + T10 * i_act[diff_c1];
+        i_out[diff_c1] = T01 * i_act[diff_c0] + T11 * i_act[diff_c1];
     }
 
     int diverged = 0;
@@ -167,19 +186,20 @@ void rollout_unified_fusion_c(
 
             const double q_err = qc_c - q_c;
             const double i_des = ib[c] + cp[c] * kpc_c * q_err + cd[c] * kdc_c * (vmult[c] * dqc_c - dq_c);
-            const double abs_dq = fabs(dq_c);
             const double th_scale = use_th[c] ? (1.0 - (1.0 - clipd(icr[c], 0.25, 1.0)) * s_therm[c]) : 1.0;
 
             double i_sat;
             if (i_des >= 0.0) {
                 const double imp_c = imp[c];
-                double lim = imp_c * th_scale - kemf[c] * abs_dq;
+                const double dq_mot = dq_c > 0.0 ? dq_c : 0.0;
+                double lim = imp_c * th_scale - kemf[c] * dq_mot;
                 const double min_lim = 0.12 * imp_c;
                 if (lim < min_lim) lim = min_lim;
                 i_sat = lim * tanh(i_des / (lim > 1e-4 ? lim : 1e-4));
             } else {
                 const double imn_c = imn[c];
-                double lim = imn_c * th_scale - kemf[c] * abs_dq;
+                const double dq_mot = dq_c < 0.0 ? (-dq_c) : 0.0;
+                double lim = imn_c * th_scale - kemf[c] * dq_mot;
                 const double min_lim = 0.12 * imn_c;
                 if (lim < min_lim) lim = min_lim;
                 i_sat = lim * tanh(i_des / (lim > 1e-4 ? lim : 1e-4));
@@ -254,11 +274,11 @@ void rollout_unified_fusion_c(
             const double kp_m = 0.5 * (kpc_flat[row_prev + c0] + kpc_flat[row_prev + c1]);
             const double kd_m = 0.5 * (kdc_flat[row_prev + c0] + kdc_flat[row_prev + c1]);
 
-            const double q_m[2] = { inv_sqrt2 * (q_j[0] + q_j[1]), inv_sqrt2 * (q_j[0] - q_j[1]) };
-            const double dq_m[2] = { inv_sqrt2 * (dq_j[0] + dq_j[1]), inv_sqrt2 * (dq_j[0] - dq_j[1]) };
-            const double qc_m[2] = { inv_sqrt2 * (qc_j[0] + qc_j[1]), inv_sqrt2 * (qc_j[0] - qc_j[1]) };
-            const double dqc_m[2] = { inv_sqrt2 * (dqc_j[0] + dqc_j[1]), inv_sqrt2 * (dqc_j[0] - dqc_j[1]) };
-            const double ib_m[2] = { inv_sqrt2 * (ib[c0] + ib[c1]), inv_sqrt2 * (ib[c0] - ib[c1]) };
+            const double q_m[2] = { T00 * q_j[0] + T01 * q_j[1], T10 * q_j[0] + T11 * q_j[1] };
+            const double dq_m[2] = { T00 * dq_j[0] + T01 * dq_j[1], T10 * dq_j[0] + T11 * dq_j[1] };
+            const double qc_m[2] = { T00 * qc_j[0] + T01 * qc_j[1], T10 * qc_j[0] + T11 * qc_j[1] };
+            const double dqc_m[2] = { T00 * dqc_j[0] + T01 * dqc_j[1], T10 * dqc_j[0] + T11 * dqc_j[1] };
+            const double ib_m[2] = { T00 * ib[c0] + T01 * ib[c1], T10 * ib[c0] + T11 * ib[c1] };
 
             const int cs[2] = { c0, c1 };
             double tau_m[2] = { 0.0, 0.0 };
@@ -278,19 +298,20 @@ void rollout_unified_fusion_c(
 
                 const double q_err_m = qc_m[mi] - q_m[mi];
                 const double i_des = ib_m[mi] + cp[c] * kp_m * q_err_m + cd[c] * kd_m * (vmult[c] * dqc_m[mi] - dq_m[mi]);
-                const double abs_dq = fabs(dq_m[mi]);
                 const double th_scale = use_th[c] ? (1.0 - (1.0 - clipd(icr[c], 0.25, 1.0)) * s_therm[c]) : 1.0;
 
                 double i_sat;
                 if (i_des >= 0.0) {
                     const double imp_c = imp[c];
-                    double lim = imp_c * th_scale - kemf[c] * abs_dq;
+                    const double dq_mot = dq_m[mi] > 0.0 ? dq_m[mi] : 0.0;
+                    double lim = imp_c * th_scale - kemf[c] * dq_mot;
                     const double min_lim = 0.12 * imp_c;
                     if (lim < min_lim) lim = min_lim;
                     i_sat = lim * tanh(i_des / (lim > 1e-4 ? lim : 1e-4));
                 } else {
                     const double imn_c = imn[c];
-                    double lim = imn_c * th_scale - kemf[c] * abs_dq;
+                    const double dq_mot = dq_m[mi] < 0.0 ? (-dq_m[mi]) : 0.0;
+                    double lim = imn_c * th_scale - kemf[c] * dq_mot;
                     const double min_lim = 0.12 * imn_c;
                     if (lim < min_lim) lim = min_lim;
                     i_sat = lim * tanh(i_des / (lim > 1e-4 ? lim : 1e-4));
@@ -321,8 +342,8 @@ void rollout_unified_fusion_c(
             }
 
             double tau_j[2] = {
-                inv_sqrt2 * (tau_m[0] + tau_m[1]),
-                inv_sqrt2 * (tau_m[0] - tau_m[1])
+                T00 * tau_m[0] + T10 * tau_m[1],
+                T01 * tau_m[0] + T11 * tau_m[1]
             };
             double k_tan_j[2] = { 0.0, 0.0 };
 
@@ -337,7 +358,7 @@ void rollout_unified_fusion_c(
                     const double* w = rw_flat + (size_t)c * 8;
                     const double q_err = qc_j[mi] - q_j[mi];
                     const double qb = clipd((q_j[mi] - qmid[c]) / qhalf[c], -1.2, 1.2);
-                    const double i_j = (mi == 0) ? (inv_sqrt2 * (i_act[c0] + i_act[c1])) : (inv_sqrt2 * (i_act[c0] - i_act[c1]));
+                    const double i_j = (mi == 0) ? (T00 * i_act[c0] + T10 * i_act[c1]) : (T01 * i_act[c0] + T11 * i_act[c1]);
                     const double th_08d = tanh(0.8 * dq_j[mi]);
                     const double th_06d = tanh(0.6 * dq_j[mi]);
                     const double raw_res =
@@ -387,8 +408,8 @@ void rollout_unified_fusion_c(
             i_out[row_cur + c] = i_act[c];
         }
         if (has_diff && diff_c0 >= 0 && diff_c1 >= 0) {
-            i_out[row_cur + diff_c0] = inv_sqrt2 * (i_act[diff_c0] + i_act[diff_c1]);
-            i_out[row_cur + diff_c1] = inv_sqrt2 * (i_act[diff_c0] - i_act[diff_c1]);
+            i_out[row_cur + diff_c0] = T00 * i_act[diff_c0] + T10 * i_act[diff_c1];
+            i_out[row_cur + diff_c1] = T01 * i_act[diff_c0] + T11 * i_act[diff_c1];
         }
         if (diverged) {
             for (int c = 0; c < k_act; ++c) {
@@ -405,7 +426,11 @@ typedef struct {
     int n_cand;
     int n_segs;
     int n_tasks;
-    int next_task;
+#ifdef _WIN32
+    volatile LONG next_task;
+#else
+    volatile int next_task;
+#endif
 
     int n_joints_all;
     const int* jid_all;
@@ -417,6 +442,7 @@ typedef struct {
     int has_diff;
     int diff_c0;
     int diff_c1;
+    const double* t_diff;
     const int* qadr_act;
     const int* dof_act;
     const int* aid_act;
@@ -479,15 +505,18 @@ typedef struct {
     double* i_out_all;
 } BatchRolloutCtx;
 
-static void* _batch_worker_fn(void* arg) {
-    BatchRolloutCtx* ctx = (BatchRolloutCtx*)arg;
+static void _batch_worker_core(BatchRolloutCtx* ctx) {
     mjModel* m_loc = mj_copyModel(NULL, ctx->m_proto);
     mjData* d_loc = mj_makeData(m_loc);
     const int nj = ctx->n_joints_all;
     const int ka = ctx->k_act;
 
     while (1) {
+#ifdef _WIN32
+        const int task_id = (int)(InterlockedIncrement(&ctx->next_task) - 1);
+#else
         const int task_id = __atomic_fetch_add(&ctx->next_task, 1, __ATOMIC_RELAXED);
+#endif
         if (task_id >= ctx->n_tasks) {
             break;
         }
@@ -502,26 +531,17 @@ static void* _batch_worker_fn(void* arg) {
             const int qadr = ctx->qadr_all[j];
             const double ikp = ctx->cand_imp_kp[bj + j];
             const double ikd = ctx->cand_imp_kd[bj + j];
-            const double ieff = ctx->cand_imp_eff[bj + j];
-            const double flim = fmax(3.0, 4.0 * ieff);
+            m_loc->actuator_forcelimited[aid] = 0;
             m_loc->actuator_gainprm[aid * mjNGAIN + 0] = ikp;
             m_loc->actuator_biasprm[aid * mjNBIAS + 1] = -ikp;
             m_loc->actuator_biasprm[aid * mjNBIAS + 2] = -ikd;
-            m_loc->actuator_forcerange[aid * 2 + 0] = -flim;
-            m_loc->actuator_forcerange[aid * 2 + 1] = flim;
             m_loc->dof_armature[dof] = ctx->cand_armature[bj + j];
             m_loc->dof_frictionloss[dof] = ctx->cand_imp_fric[bj + j];
             m_loc->jnt_stiffness[jid] = ctx->cand_k_elast[bj + j];
             m_loc->qpos_spring[qadr] = ctx->cand_q_rest[bj + j];
         }
 
-        for (int i = 0; i < m_loc->nq; ++i) d_loc->qpos[i] = 0.0;
-        for (int i = 0; i < m_loc->nv; ++i) {
-            d_loc->qvel[i] = 0.0;
-            d_loc->qacc[i] = 0.0;
-            d_loc->qfrc_applied[i] = 0.0;
-        }
-        for (int i = 0; i < m_loc->na; ++i) d_loc->act[i] = 0.0;
+        mj_resetData(m_loc, d_loc);
 
         const size_t sj = (size_t)seg * (size_t)nj;
         for (int j = 0; j < nj; ++j) {
@@ -542,6 +562,7 @@ static void* _batch_worker_fn(void* arg) {
             m_loc, d_loc,
             n_sim, ka,
             ctx->has_diff, ctx->diff_c0, ctx->diff_c1,
+            ctx->t_diff,
             ctx->qadr_act, ctx->dof_act, ctx->aid_act,
             ctx->qc_all + cmd_off, ctx->dqc_all + cmd_off,
             ctx->kpc_all + cmd_off, ctx->kdc_all + cmd_off,
@@ -559,15 +580,27 @@ static void* _batch_worker_fn(void* arg) {
 
     mj_deleteData(d_loc);
     mj_deleteModel(m_loc);
-    return NULL;
 }
 
-void rollout_batch_unified_c(
+#ifdef _WIN32
+static DWORD WINAPI _batch_worker_win32(LPVOID arg) {
+    _batch_worker_core((BatchRolloutCtx*)arg);
+    return 0;
+}
+#else
+static void* _batch_worker_fn(void* arg) {
+    _batch_worker_core((BatchRolloutCtx*)arg);
+    return NULL;
+}
+#endif
+
+REVO3_EXPORT void rollout_batch_unified_c(
     const mjModel* m_proto,
     int n_cand, int n_segs, int n_threads,
     int n_joints_all,
     const int* jid_all, const int* qadr_all, const int* dof_all, const int* aid_all, const int* is_active_all,
     int k_act, int has_diff, int diff_c0, int diff_c1,
+    const double* t_diff,
     const int* qadr_act, const int* dof_act, const int* aid_act,
     const int* seg_n_sim, const int* seg_step_off, int total_seg_steps,
     const double* seg_q0_all, const double* seg_dq0_all, const double* seg_idle_ctrl_all,
@@ -604,6 +637,7 @@ void rollout_batch_unified_c(
     ctx.has_diff = has_diff;
     ctx.diff_c0 = diff_c0;
     ctx.diff_c1 = diff_c1;
+    ctx.t_diff = t_diff;
     ctx.qadr_act = qadr_act;
     ctx.dof_act = dof_act;
     ctx.aid_act = aid_act;
@@ -662,10 +696,28 @@ void rollout_batch_unified_c(
     int nt = n_threads < 1 ? 1 : (n_threads > n_tasks ? n_tasks : n_threads);
     if (nt > 64) nt = 64;
     if (nt == 1) {
-        _batch_worker_fn(&ctx);
+        _batch_worker_core(&ctx);
         return;
     }
 
+#ifdef _WIN32
+    HANDLE tids[64];
+    int created = 0;
+    for (int t = 0; t < nt; ++t) {
+        HANDLE h = CreateThread(NULL, 0, _batch_worker_win32, &ctx, 0, NULL);
+        if (h != NULL) {
+            tids[created++] = h;
+        }
+    }
+    if (created == 0) {
+        _batch_worker_core(&ctx);
+        return;
+    }
+    WaitForMultipleObjects((DWORD)created, tids, TRUE, INFINITE);
+    for (int t = 0; t < created; ++t) {
+        CloseHandle(tids[t]);
+    }
+#else
     pthread_t tids[64];
     int created = 0;
     for (int t = 0; t < nt; ++t) {
@@ -674,25 +726,42 @@ void rollout_batch_unified_c(
         }
     }
     if (created == 0) {
-        _batch_worker_fn(&ctx);
+        _batch_worker_core(&ctx);
         return;
     }
     for (int t = 0; t < created; ++t) {
         pthread_join(tids[t], NULL);
     }
+#endif
 }
 """
 
 _CACHED_LIB: ctypes.CDLL | None = None
 _TRIED_LOAD = False
+_COMPILE_LOCK = threading.Lock()
+_DLL_DIRS_KEPT: list[Any] = []
+
+
+def _native_ext() -> str:
+    if sys.platform == "win32":
+        return ".dll"
+    if sys.platform == "darwin":
+        return ".dylib"
+    return ".so"
 
 
 def _find_libmujoco(mj_dir: Path) -> Path | None:
-    """Locate `libmujoco.so*` (Linux) or `libmujoco*.dylib` (macOS) inside the installed `mujoco` wheel."""
-    for pat in ("libmujoco.so*", "libmujoco*.dylib"):
+    """Locate `libmujoco.so*` (Linux), `libmujoco*.dylib` (macOS), or `mujoco.dll` (Windows)."""
+    for pat in ("libmujoco.so*", "libmujoco*.dylib", "mujoco.dll", "libmujoco*.dll"):
         matches = [c for c in sorted(mj_dir.glob(pat)) if c.is_file()]
         if matches:
             return matches[0]
+    for sub in (mj_dir / "bin", mj_dir / "lib", mj_dir.parent):
+        if sub.is_dir():
+            for pat in ("mujoco.dll", "libmujoco.so*", "libmujoco*.dylib"):
+                matches = [c for c in sorted(sub.glob(pat)) if c.is_file()]
+                if matches:
+                    return matches[0]
     fw = mj_dir / "mujoco.framework" / "Versions" / "Current"
     if fw.is_dir():
         for c in sorted(fw.glob("libmujoco*")):
@@ -701,104 +770,180 @@ def _find_libmujoco(mj_dir: Path) -> Path | None:
     return None
 
 
+def _find_mujoco_import_lib(mj_dir: Path) -> Path | None:
+    """Locate MSVC `mujoco.lib` inside the installed Windows `mujoco` wheel if available."""
+    for base in (mj_dir, mj_dir / "lib"):
+        if base.is_dir():
+            for c in sorted(base.glob("mujoco*.lib")):
+                if c.is_file():
+                    return c
+    return None
+
+
+def _bind_c_lib_signatures(lib: ctypes.CDLL) -> ctypes.CDLL:
+    p_d = ctypes.POINTER(ctypes.c_double)
+    p_i = ctypes.POINTER(ctypes.c_int)
+    lib.rollout_unified_fusion_c.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_int, ctypes.c_int,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        p_d,
+        p_i, p_i, p_i,
+        p_d, p_d, p_d, p_d,
+        p_d, p_d, p_d, p_d,
+        p_d, p_d, p_d, p_d,
+        p_d, p_d,
+        p_d, p_d, p_d, p_d, p_d,
+        p_d, p_d, p_d, p_d, p_d, p_d,
+        p_d, p_d, p_d,
+        p_d, p_d, p_d,
+        p_d, p_d, p_i,
+        p_d, p_d, p_d,
+    ]
+    lib.rollout_unified_fusion_c.restype = None
+
+    lib.rollout_batch_unified_c.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        ctypes.c_int,
+        p_i, p_i, p_i, p_i, p_i,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        p_d,
+        p_i, p_i, p_i,
+        p_i, p_i, ctypes.c_int,
+        p_d, p_d, p_d,
+        ctypes.c_int,
+        p_d, p_d, p_d, p_d,
+        p_d, p_d, p_d,
+        p_d, p_d, p_d, p_d,
+        p_d, p_d, p_d, p_d,
+        p_d, p_d, p_d, p_d,
+        p_d, p_d,
+        p_d, p_d, p_d, p_d, p_d,
+        p_d, p_d, p_d, p_d, p_d, p_d,
+        p_d, p_d, p_d,
+        p_d, p_d, p_d,
+        p_d, p_d, p_i,
+        p_d, p_d, p_d,
+    ]
+    lib.rollout_batch_unified_c.restype = None
+    return lib
+
+
+def compile_c_kernel_to(out_path: Path, mujoco_mod: Any, *, portable: bool = False) -> Path:
+    """Compile `_C_SOURCE` to `out_path` using GCC, Clang, MinGW-w64, or MSVC (`cl.exe`)."""
+    mj_dir = Path(mujoco_mod.__file__).resolve().parent
+    inc_dir = mj_dir / "include"
+    if not (inc_dir / "mujoco" / "mujoco.h").is_file():
+        raise RuntimeError(f"MuJoCo headers not found under {inc_dir}")
+    mj_lib = _find_libmujoco(mj_dir)
+    if mj_lib is None:
+        raise RuntimeError(f"MuJoCo shared library not found under {mj_dir}")
+
+    ext = _native_ext()
+    out_path = Path(out_path).resolve()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    cc = shutil.which("gcc") or shutil.which("clang")
+    cl_exe = shutil.which("cl") if sys.platform == "win32" else None
+
+    with tempfile.TemporaryDirectory() as td:
+        c_file = Path(td) / "unified_kernel.c"
+        tmp_so = Path(td) / f"unified_kernel{ext}"
+        c_file.write_text(_C_SOURCE, encoding="utf-8")
+
+        compiled_ok = False
+        last_err = ""
+        if cc is not None:
+            if sys.platform == "win32":
+                base_cmd = [cc, "-O3", "-shared", f"-I{inc_dir}", str(c_file), str(mj_lib), "-o", str(tmp_so)]
+                cmds = [base_cmd] if portable else [[cc, "-O3", "-march=native", "-shared", f"-I{inc_dir}", str(c_file), str(mj_lib), "-o", str(tmp_so)], base_cmd]
+            else:
+                arch_flag = "-mcpu=native" if sys.platform == "darwin" else "-march=native"
+                base_cmd = [
+                    cc, "-O3", "-shared", "-fPIC",
+                    f"-I{inc_dir}", str(c_file), str(mj_lib),
+                    f"-Wl,-rpath,{mj_lib.parent}", "-lpthread", "-lm", "-o", str(tmp_so),
+                ]
+                cmds = [base_cmd] if portable else [[cc, "-O3", arch_flag, *base_cmd[2:]], base_cmd]
+            for cmd in cmds:
+                proc = subprocess.run(cmd, capture_output=True, text=True)
+                if proc.returncode == 0 and tmp_so.is_file():
+                    compiled_ok = True
+                    break
+                last_err = (proc.stderr or proc.stdout or "").strip()
+
+        if not compiled_ok and cl_exe is not None:
+            imp_lib = _find_mujoco_import_lib(mj_dir)
+            if imp_lib is not None:
+                cmd_cl = [cl_exe, "/nologo", "/O2", "/LD", f"/I{inc_dir}", str(c_file), str(imp_lib), f"/Fe:{tmp_so}"]
+                proc = subprocess.run(cmd_cl, cwd=td, capture_output=True, text=True)
+                if proc.returncode == 0 and tmp_so.is_file():
+                    compiled_ok = True
+                else:
+                    last_err = (proc.stderr or proc.stdout or "").strip()
+
+        if not compiled_ok:
+            raise RuntimeError(f"Failed to compile native C kernel: {last_err or 'no C compiler available'}")
+
+        tmp_out = out_path.with_suffix(f".tmp.{os.getpid()}{ext}")
+        shutil.copy2(tmp_so, tmp_out)
+        os.replace(tmp_out, out_path)
+    return out_path
+
+
+def _load_cdll(so_path: Path, mj_lib: Path | None) -> ctypes.CDLL:
+    if sys.platform == "win32" and hasattr(os, "add_dll_directory"):
+        for d in {so_path.parent, *( [mj_lib.parent] if mj_lib is not None else [] )}:
+            if d.is_dir():
+                _DLL_DIRS_KEPT.append(os.add_dll_directory(str(d)))
+    return _bind_c_lib_signatures(ctypes.CDLL(str(so_path)))
+
+
 def get_unified_c_lib(mujoco_mod: Any) -> ctypes.CDLL | None:
-    """Return cached native C library (`rollout_unified_fusion_c` + `rollout_batch_unified_c`), compiling once."""
+    """Return cached native C library (`rollout_unified_fusion_c` + `rollout_batch_unified_c`), loading prebuilt or compiling once."""
     global _CACHED_LIB, _TRIED_LOAD
     if os.environ.get("REVO3_UNIFIED_NO_C", "0") == "1":
         return None
     if _TRIED_LOAD:
         return _CACHED_LIB
-    _TRIED_LOAD = True
 
-    cc = shutil.which("gcc") or shutil.which("clang")
-    if cc is None:
-        return None
+    with _COMPILE_LOCK:
+        if _TRIED_LOAD:
+            return _CACHED_LIB
+        try:
+            mj_dir = Path(mujoco_mod.__file__).resolve().parent
+            mj_lib = _find_libmujoco(mj_dir)
+            ext = _native_ext()
 
-    mj_dir = Path(mujoco_mod.__file__).resolve().parent
-    inc_dir = mj_dir / "include"
-    if not (inc_dir / "mujoco" / "mujoco.h").is_file():
-        return None
-    mj_lib = _find_libmujoco(mj_dir)
-    if mj_lib is None:
-        return None
+            # 1. Check for prebuilt portable binary bundled inside release or PyInstaller package
+            prebuilt_dirs = [package_dir()]
+            if getattr(sys, "frozen", False):
+                meipass = getattr(sys, "_MEIPASS", None)
+                if meipass:
+                    prebuilt_dirs.insert(0, Path(meipass) / "revo3_unified")
+                    prebuilt_dirs.append(Path(meipass))
+            for bdir in prebuilt_dirs:
+                cand_prebuilt = bdir / f"unified_kernel_prebuilt{ext}"
+                if cand_prebuilt.is_file():
+                    try:
+                        _CACHED_LIB = _load_cdll(cand_prebuilt, mj_lib)
+                        return _CACHED_LIB
+                    except Exception:
+                        pass
 
-    ext = ".dylib" if sys.platform == "darwin" else ".so"
-    src_hash = hashlib.sha256(
-        (_C_SOURCE + getattr(mujoco_mod, "__version__", "") + sys.platform).encode("utf-8")
-    ).hexdigest()[:16]
-    cache_dir = Path.home() / ".cache" / "revo3-unified-sysid"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    so_path = cache_dir / f"unified_kernel_{src_hash}{ext}"
-
-    if not so_path.is_file():
-        with tempfile.TemporaryDirectory() as td:
-            c_file = Path(td) / "unified_kernel.c"
-            tmp_so = Path(td) / f"unified_kernel{ext}"
-            c_file.write_text(_C_SOURCE, encoding="utf-8")
-            arch_flag = "-mcpu=native" if sys.platform == "darwin" else "-march=native"
-            cmd = [
-                cc, "-O3", arch_flag, "-shared", "-fPIC",
-                f"-I{inc_dir}", str(c_file), str(mj_lib),
-                f"-Wl,-rpath,{mj_lib.parent}", "-lpthread", "-lm", "-o", str(tmp_so),
-            ]
-            proc = subprocess.run(cmd, capture_output=True, text=True)
-            if proc.returncode != 0:
-                # Fallback without native arch flag on older toolchains
-                cmd_fb = [x for x in cmd if x != arch_flag]
-                proc = subprocess.run(cmd_fb, capture_output=True, text=True)
-                if proc.returncode != 0:
-                    return None
-            tmp_out = so_path.with_suffix(f".tmp.{os.getpid()}{ext}")
-            shutil.copy2(tmp_so, tmp_out)
-            os.replace(tmp_out, so_path)
-
-    try:
-        lib = ctypes.CDLL(str(so_path))
-        p_d = ctypes.POINTER(ctypes.c_double)
-        p_i = ctypes.POINTER(ctypes.c_int)
-        lib.rollout_unified_fusion_c.argtypes = [
-            ctypes.c_void_p, ctypes.c_void_p,
-            ctypes.c_int, ctypes.c_int,
-            ctypes.c_int, ctypes.c_int, ctypes.c_int,
-            p_i, p_i, p_i,
-            p_d, p_d, p_d, p_d,
-            p_d, p_d, p_d, p_d,
-            p_d, p_d, p_d, p_d,
-            p_d, p_d,
-            p_d, p_d, p_d, p_d, p_d,
-            p_d, p_d, p_d, p_d, p_d, p_d,
-            p_d, p_d, p_d,
-            p_d, p_d, p_d,
-            p_d, p_d, p_i,
-            p_d, p_d, p_d,
-        ]
-        lib.rollout_unified_fusion_c.restype = None
-
-        lib.rollout_batch_unified_c.argtypes = [
-            ctypes.c_void_p,
-            ctypes.c_int, ctypes.c_int, ctypes.c_int,
-            ctypes.c_int,
-            p_i, p_i, p_i, p_i, p_i,
-            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-            p_i, p_i, p_i,
-            p_i, p_i, ctypes.c_int,
-            p_d, p_d, p_d,
-            ctypes.c_int,
-            p_d, p_d, p_d, p_d,
-            p_d, p_d, p_d,
-            p_d, p_d, p_d, p_d,
-            p_d, p_d, p_d, p_d,
-            p_d, p_d, p_d, p_d,
-            p_d, p_d,
-            p_d, p_d, p_d, p_d, p_d,
-            p_d, p_d, p_d, p_d, p_d, p_d,
-            p_d, p_d, p_d,
-            p_d, p_d, p_d,
-            p_d, p_d, p_i,
-            p_d, p_d, p_d,
-        ]
-        lib.rollout_batch_unified_c.restype = None
-        _CACHED_LIB = lib
-        return lib
-    except Exception:
-        return None
+            # 2. Compile and cache dynamically if a local C compiler is present
+            arch_tag = "win32" if sys.platform == "win32" else ("-mcpu=native" if sys.platform == "darwin" else "-march=native")
+            src_hash = hashlib.sha256(
+                (_C_SOURCE + getattr(mujoco_mod, "__version__", "") + sys.platform + platform.machine() + arch_tag).encode("utf-8")
+            ).hexdigest()[:16]
+            cache_dir = user_cache_dir("revo3-unified-sysid")
+            so_path = cache_dir / f"unified_kernel_{src_hash}{ext}"
+            if not so_path.is_file():
+                compile_c_kernel_to(so_path, mujoco_mod, portable=False)
+            _CACHED_LIB = _load_cdll(so_path, mj_lib)
+            return _CACHED_LIB
+        except Exception:
+            return None
+        finally:
+            _TRIED_LOAD = True

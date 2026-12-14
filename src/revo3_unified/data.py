@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 
-from .constants import FINGER_JOINTS, FINGER_ORDER, POLICY_JOINT_NAMES, sdk_to_policy_indices
+from .constants import FINGER_JOINTS, FINGER_ORDER, POLICY_JOINT_NAMES, SDK_JOINT_NAMES, sdk_to_policy_indices
 
 
 def load_npz_dataset(npz_path: Path | str) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
@@ -116,41 +116,102 @@ def ensure_disjoint_holdout_splits(segments: dict[str, dict[str, Any]]) -> dict[
 
 
 def _load_capture_dir(cap_dir: Path) -> dict[str, np.ndarray]:
-    """Load a `revo3-sysid` capture folder (`feedback.npz` or `raw_pace_order.npz`) into SDK-ordered arrays."""
+    """Load a 50 Hz capture folder (`feedback.npz` or `raw_pace_order.npz`) into SDK-ordered arrays."""
     fb_path = cap_dir / "feedback.npz"
     raw_path = cap_dir / "raw_pace_order.npz"
     if fb_path.is_file():
         with np.load(str(fb_path), allow_pickle=True) as z:
-            t_fb = np.asarray(z["time_ns"], dtype=np.float64) * 1e-9
-            ct = np.asarray(z["command_ended_ns"], dtype=np.float64) * 1e-9
+            keys = set(z.keys())
+            if "state_host_ns" in keys:
+                # Native Revo3Controller / collector.py schema
+                st_ns = np.asarray(z["state_host_ns"], dtype=np.int64)
+                sent = np.asarray(z["command_sent"], dtype=bool)
+                if not np.any(sent):
+                    raise ValueError(f"No sent commands recorded in {fb_path}")
+                sr_ns = np.asarray(z["send_return_ns"][sent], dtype=np.int64)
+                t0 = min(int(st_ns[0]), int(sr_ns[0]))
+                t_fb = (st_ns - t0).astype(np.float64) * 1e-9
+                ct = (sr_ns - t0).astype(np.float64) * 1e-9
+                q = np.asarray(z["q"], dtype=np.float64)
+                v = np.asarray(z["qd"], dtype=np.float64)
+                eff = np.asarray(z["effort"], dtype=np.float64)
+                qt = np.asarray(z["q_cmd"][sent], dtype=np.float64)
+                vt = np.asarray(z["qd_cmd"][sent], dtype=np.float64)
+                kp = np.asarray(z["kp"][sent], dtype=np.float64)
+                kd = np.asarray(z["kd"][sent], dtype=np.float64)
+            else:
+                # Alternate normalized feedback.npz schema
+                t_fb = np.asarray(z["time_ns"], dtype=np.float64) * 1e-9
+                ct = np.asarray(z["command_ended_ns"], dtype=np.float64) * 1e-9
+                t0 = min(float(t_fb[0]), float(ct[0]))
+                t_fb = t_fb - t0
+                ct = ct - t0
+                q = np.asarray(z["qpos"], dtype=np.float64)
+                v = np.asarray(z["qvel"], dtype=np.float64)
+                eff = np.asarray(z["effort"], dtype=np.float64)
+                qt = np.asarray(z["target_qpos"], dtype=np.float64)
+                vt = np.asarray(z["target_qvel"], dtype=np.float64)
+                kp = np.asarray(z["kp"], dtype=np.float64)
+                kd = np.asarray(z["kd"], dtype=np.float64)
+            split = z["split"].astype(str) if "split" in keys else np.full(len(t_fb), "fit")
+            stage = z["stage"].astype(str) if "stage" in keys else np.full(len(t_fb), "main")
+    elif raw_path.is_file():
+        with np.load(str(raw_path), allow_pickle=True) as z:
+            keys = set(z.keys())
+            t_fb = np.asarray(z["feedback_time_s"], dtype=np.float64)
+            ct = np.asarray(z["command_return_time_s"], dtype=np.float64)
             t0 = min(float(t_fb[0]), float(ct[0]))
             t_fb = t_fb - t0
             ct = ct - t0
-            q = np.asarray(z["qpos"], dtype=np.float64)
-            v = np.asarray(z["qvel"], dtype=np.float64)
-            eff = np.asarray(z["effort"], dtype=np.float64)
-            qt = np.asarray(z["target_qpos"], dtype=np.float64)
-            vt = np.asarray(z["target_qvel"], dtype=np.float64)
-            kp = np.asarray(z["kp"], dtype=np.float64)
-            kd = np.asarray(z["kd"], dtype=np.float64)
-            split = z["split"].astype(str) if "split" in z else np.full(len(t_fb), "fit")
-            stage = z["stage"].astype(str) if "stage" in z else np.full(len(t_fb), "main")
-    elif raw_path.is_file():
-        with np.load(str(raw_path), allow_pickle=True) as z:
-            t_fb = np.asarray(z["feedback_time_s"], dtype=np.float64)
-            ct = np.asarray(z["command_return_time_s"], dtype=np.float64)
-            q = np.asarray(z["q_measured_rad"], dtype=np.float64)
-            v = np.asarray(z["qd_measured_rad_s"], dtype=np.float64)
-            eff = np.asarray(z["current_a"], dtype=np.float64)
-            qt = np.asarray(z["q_target_rad"], dtype=np.float64)
-            vt = np.asarray(z["qd_target_rad_s"], dtype=np.float64)
-            kp = np.asarray(z["command_kp_sdk"], dtype=np.float64)
-            kd = np.asarray(z["command_kd_sdk"], dtype=np.float64)
-            split = np.full(len(t_fb), "fit")
-            stage = np.full(len(t_fb), "main")
+            if "joint_names" in keys:
+                raw_jnames = [str(x) for x in z["joint_names"].tolist()]
+                if set(raw_jnames) != set(SDK_JOINT_NAMES) or len(raw_jnames) != len(SDK_JOINT_NAMES):
+                    raise ValueError(f"Unexpected joint_names in {raw_path}: {raw_jnames}")
+                to_sdk = np.array([raw_jnames.index(n) for n in SDK_JOINT_NAMES], dtype=np.int32)
+            else:
+                to_sdk = np.arange(len(SDK_JOINT_NAMES), dtype=np.int32)
+            q = np.asarray(z["q_measured_rad"], dtype=np.float64)[:, to_sdk]
+            v = np.asarray(z["qd_measured_rad_s"], dtype=np.float64)[:, to_sdk]
+            eff = np.asarray(z["current_a"], dtype=np.float64)[:, to_sdk]
+            qt = np.asarray(z["q_target_rad"], dtype=np.float64)[:, to_sdk]
+            vt = np.asarray(z["qd_target_rad_s"], dtype=np.float64)[:, to_sdk]
+            kp = np.asarray(z["command_kp_sdk"], dtype=np.float64)[:, to_sdk]
+            kd = np.asarray(z["command_kd_sdk"], dtype=np.float64)[:, to_sdk]
+            if "split" in keys:
+                split = z["split"].astype(str)
+            elif len(t_fb) >= 100:
+                n_fit = int(round(0.80 * len(t_fb)))
+                split = np.array(["fit"] * n_fit + ["validation"] * (len(t_fb) - n_fit), dtype="<U12")
+            else:
+                split = np.full(len(t_fb), "fit")
+            stage = z["command_stage"].astype(str) if ("command_stage" in keys and len(z["command_stage"]) == len(t_fb)) else np.full(len(t_fb), "main")
     else:
         raise FileNotFoundError(f"No feedback.npz or raw_pace_order.npz found in {cap_dir}")
     return dict(t_fb=t_fb, ct=ct, q=q, v=v, effort=eff, qt=qt, vt=vt, kp=kp, kd=kd, split=split, stage=stage)
+
+
+def extract_manifest_serial(manifest_or_dir: Path | str) -> str:
+    """Resolve true hardware serial number from manifest.json or capture `source.json` metadata."""
+    p = Path(manifest_or_dir).expanduser().resolve()
+    mpath = p / "manifest.json" if p.is_dir() else p
+    if mpath.is_file():
+        try:
+            manifest = json.loads(mpath.read_text(encoding="utf-8"))
+            if manifest.get("serial_number"):
+                return str(manifest["serial_number"])
+            for cap in manifest.get("captures", []):
+                cpath = Path(cap["path"])
+                if not cpath.is_absolute():
+                    cpath = (mpath.parent / cpath).resolve()
+                src_p = cpath / "source.json"
+                if src_p.is_file():
+                    sdata = json.loads(src_p.read_text(encoding="utf-8"))
+                    sn = (sdata.get("device") or {}).get("serial")
+                    if sn:
+                        return str(sn)
+        except Exception:
+            pass
+    return mpath.parent.name if mpath.name == "manifest.json" else p.name
 
 
 def load_manifest_dataset(
@@ -202,6 +263,18 @@ def load_manifest_dataset(
                     else list(FINGER_JOINTS[finger])
                 )
             )
+            kp_raw = cap_d["kp"][c_lo:c_hi]
+            kd_raw = cap_d["kd"][c_lo:c_hi]
+            kp_seg = (
+                kp_raw[:, s2p].copy()
+                if (kp_raw.shape == (len(ct), len(s2p)) and np.all(np.isfinite(kp_raw)))
+                else np.full((len(ct), 21), kp_v, dtype=np.float64)
+            )
+            kd_seg = (
+                kd_raw[:, s2p].copy()
+                if (kd_raw.shape == (len(ct), len(s2p)) and np.all(np.isfinite(kd_raw)))
+                else np.full((len(ct), 21), kd_v, dtype=np.float64)
+            )
             out.append({
                 "name": f"{plan}_{cid}_{finger}_{sp_tag}{fi}",
                 "plan": plan,
@@ -212,8 +285,8 @@ def load_manifest_dataset(
                 "t_cmd": ct.copy(),
                 "q_cmd": cap_d["qt"][c_lo:c_hi][:, s2p].copy(),
                 "dq_cmd": cap_d["vt"][c_lo:c_hi][:, s2p].copy(),
-                "kp_cmd": np.full((len(ct), 21), kp_v, dtype=np.float64),
-                "kd_cmd": np.full((len(ct), 21), kd_v, dtype=np.float64),
+                "kp_cmd": kp_seg,
+                "kd_cmd": kd_seg,
                 "t_state": ts.copy(),
                 "q_meas": cap_d["q"][seg][:, s2p].copy(),
                 "dq_meas": cap_d["v"][seg][:, s2p].copy(),
@@ -252,14 +325,17 @@ def load_combined_datasets(
     all_eval_segs: dict[str, dict[str, Any]] = {}
     serial = "unknown"
 
-    for p_raw in paths:
+    for di, p_raw in enumerate(paths):
         ds = Path(p_raw).expanduser().resolve()
+        prefix = f"ds{di}_" if len(paths) > 1 else ""
         if ds.is_file() and ds.suffix == ".npz":
             meta, raw = load_npz_dataset(ds)
             if serial == "unknown":
                 serial = str(meta.get("serial_number", ds.stem))
             segs = ensure_disjoint_holdout_splits(raw)
-            all_eval_segs.update(segs)
+            for sk, sv in segs.items():
+                key = sk if sk not in all_eval_segs else f"{prefix}{sk}"
+                all_eval_segs[key] = sv
             for fg in FINGER_ORDER:
                 for sname in (
                     f"{fg}_quasistatic_backlash",
@@ -272,26 +348,43 @@ def load_combined_datasets(
                         fit_by_finger[fg].append(segs[sname])
         else:
             if serial == "unknown":
-                serial = ds.parent.name if ds.is_file() else ds.name
+                serial = extract_manifest_serial(ds)
             fb, vb, hb = load_manifest_dataset(ds)
             for fg in FINGER_ORDER:
                 fit_by_finger[fg].extend(fb[fg])
                 for s in vb[fg] + hb[fg]:
-                    all_eval_segs[s["name"]] = s
+                    key = s["name"] if s["name"] not in all_eval_segs else f"{prefix}{s['name']}"
+                    all_eval_segs[key] = s
 
     return fit_by_finger, all_eval_segs, serial
 
 
-def summarize_split_metrics(eval_dict: dict[str, dict[str, Any]], seg_names: list[str]) -> dict[str, float]:
-    """Aggregate per-segment evaluation dictionaries into a clean summary block."""
-    valid = [eval_dict[s] for s in seg_names if s in eval_dict]
-    if not valid:
+def summarize_split_metrics(eval_dict: dict[str, dict[str, Any]], seg_names: list[str]) -> dict[str, Any]:
+    """Aggregate per-segment evaluation dictionaries into a summary block with divergence & optional None current handling."""
+    present = [eval_dict[s] for s in seg_names if s in eval_dict]
+    if not present:
         return {}
-    return {
+    n_div = sum(1 for v in present if not math.isfinite(float(v["rmse_deg"])))
+    valid = [v for v in present if math.isfinite(float(v["rmse_deg"]))]
+    if not valid:
+        return {
+            "rmse_deg": float("nan"),
+            "p95_deg": float("nan"),
+            "max_deg": float("nan"),
+            "dq_rmse_dps": float("nan"),
+            "current_rmse_ma": None,
+            "current_r2": None,
+            "diverged_segments": n_div,
+        }
+    has_curr = all(v.get("current_rmse_ma") is not None and v.get("current_r2") is not None for v in valid)
+    out: dict[str, Any] = {
         "rmse_deg": round(float(np.sqrt(np.mean([v["rmse_deg"] ** 2 for v in valid]))), 3),
         "p95_deg": round(float(np.mean([v["p95_deg"] for v in valid])), 3),
         "max_deg": round(float(np.max([v["max_deg"] for v in valid])), 3),
         "dq_rmse_dps": round(float(np.sqrt(np.mean([v["dq_rmse_dps"] ** 2 for v in valid]))), 2),
-        "current_rmse_ma": round(float(np.sqrt(np.mean([v["current_rmse_ma"] ** 2 for v in valid]))), 1),
-        "current_r2": round(float(np.mean([v["current_r2"] for v in valid])), 4),
+        "current_rmse_ma": round(float(np.sqrt(np.mean([v["current_rmse_ma"] ** 2 for v in valid]))), 1) if has_curr else None,
+        "current_r2": round(float(np.mean([v["current_r2"] for v in valid])), 4) if has_curr else None,
     }
+    if n_div > 0:
+        out["diverged_segments"] = int(n_div)
+    return out

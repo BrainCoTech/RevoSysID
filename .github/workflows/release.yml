@@ -1,0 +1,164 @@
+name: Build & Release Ubuntu + Windows Apps
+
+on:
+  push:
+    branches:
+      - dev
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag name"
+        required: true
+        default: "v1.3.0"
+        type: string
+      publish_release:
+        description: "Publish / update GitHub Release with Ubuntu & Windows packages"
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-verify:
+    name: Build & Verify (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu-x86_64
+            os: ubuntu-22.04
+          - name: Windows-x86_64
+            os: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install headless OpenGL/Qt runtime libs (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential libegl1 libgl1 libopengl0 libosmesa6 \
+            libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
+            libxcb-xinerama0 libxcb-xkb1 libdbus-1-3
+
+      - name: Enable MinGW-w64 GCC for native Win32 C kernel compilation (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command gcc -ErrorAction SilentlyContinue)) {
+            foreach ($cand in @("C:\msys64\mingw64\bin", "C:\ProgramData\mingw64\mingw64\bin", "C:\Strawberry\c\bin")) {
+              if (Test-Path "$cand\gcc.exe") {
+                $cand | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+                $env:PATH = "$cand;$env:PATH"
+                break
+              }
+            }
+          }
+          gcc --version
+
+      - name: Install dependencies (PySide6 + MuJoCo + REVO3 Hardware SDK + PyInstaller)
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip wheel
+          python -m pip install pyinstaller -e ".[qt,hardware,dev]"
+
+      - name: Run full pytest suite (39 tests including 3D dual-pose Qt GUI & C kernel)
+        shell: bash
+        env:
+          CI: "true"
+          QT_QPA_PLATFORM: "offscreen"
+        run: |
+          pytest -v
+
+      - name: Build standalone desktop application & smoke-test frozen binary
+        shell: bash
+        env:
+          CI: "true"
+          QT_QPA_PLATFORM: "offscreen"
+        run: |
+          python packaging/build_release.py --out-dir dist_release
+          ls -lh dist_release/
+
+      - name: Upload release package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.name }}
+          path: |
+            dist_release/RevoSysID-*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-and-verify
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Ubuntu & Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          merge-multiple: true
+
+      - name: Package cross-platform portable source & assets bundle
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}"
+          VER="${TAG#v}"
+          SRC_NAME="RevoSysID-Source-v${VER}"
+          mkdir -p "/tmp/${SRC_NAME}"
+          git archive HEAD | tar -x -C "/tmp/${SRC_NAME}"
+          (cd /tmp && tar -czf "${GITHUB_WORKSPACE}/release_assets/${SRC_NAME}.tar.gz" "${SRC_NAME}")
+          (cd release_assets && sha256sum "${SRC_NAME}.tar.gz" > "${SRC_NAME}.tar.gz.sha256")
+          ls -lh release_assets/
+
+      - name: Create or Update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}"
+          NOTES_FILE="/tmp/release_notes.md"
+          cat << 'EOF' > "${NOTES_FILE}"
+          ## BrainCo REVO3-Unified-SysID — Ubuntu & Windows 跨平台桌面应用与辨识套件
+
+          ### 核心特性
+          1. **PySide6 原生桌面三维连通与双姿态工作台 (`RevoSysID-Qt`)**
+             - **灵巧手连通与安全控制**：支持 RS-485 5Mbps 总线自动发现（Ubuntu `/dev/ttyUSB*` / Windows `COM*`）、30Hz 被动只读监控、50Hz MIT 阻抗闭环轨迹跟踪、**强制固件回读确认的硬件急停 (`E-STOP`) 与解除急停 (`Recover`)**。
+             - **三维双姿态同步渲染**：基于 MuJoCo OpenGL 工作室级光照渲染**真机/仿真反馈实体手**与**期望轨迹半透明青色幻影手**（支持同屏叠加、左右分屏对比、3D 指尖轨迹线、指尖空间误差矢量、电流/误差热力着色）及 2D 实时角度/电流曲线。
+             - **零硬件灰盒实时预演与采数离线回放**：无需连接硬件即可实时预演 21-DoF 电-机灰盒动力学（含传输时延、拇指 45° 差速耦合、四象限反电势与摩擦），或加载 `feedback.npz` / `manifest.json` 逐帧回放对比期望与真机反馈。
+          2. **辨识精度、稳定性与速度全面升级**
+             - 实机未见增益留出位置 RMSE：**`0.312°` (`dt=2ms`) / `0.401°` (`dt=12.5ms` 80Hz RL 步长)**，全手 21-DoF 拟合提速 **>2.1×**（`~85s`）。
+             - 内置**预编译多核原生 C 滚动加速核**（Ubuntu `unified_kernel_prebuilt.so` / Windows `unified_kernel_prebuilt.dll`），终端用户无需安装 GCC 或 Visual Studio 即享原生多核加速。
+          3. **开箱即用多仿真器资产 (`ready_to_use_assets/`)**
+             - 独立预标定 MuJoCo MJCF (`ctrl[0..20]` 1:1 映射)、OpenUSD `.usda`（真 SI `N·m/deg` 驱动转换）、Isaac Lab `ArticulationCfg` 及 1024 组拉普拉斯后验域随机化参数。
+
+          ### 下载与启动指南
+          - **Ubuntu 22.04 / 24.04 (x86_64)**：下载 `RevoSysID-Ubuntu-x86_64-*.tar.gz`，解压后直接运行 `./RevoSysID-Qt`（或 `./RevoSysID-WebGUI` / `./revo3-unified --help`）。
+          - **Windows 10 / 11 (x64)**：下载 `RevoSysID-Windows-x86_64-*.zip`，解压后直接双击 `RevoSysID-Qt.bat`（或运行 `bin\RevoSysID-Qt.exe`）。
+          EOF
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release_assets/* --clobber
+            gh release edit "${TAG}" --notes-file "${NOTES_FILE}"
+          else
+            gh release create "${TAG}" release_assets/* \
+              --target "${GITHUB_SHA}" \
+              --title "BrainCo REVO3-Unified-SysID ${TAG} (Ubuntu & Windows)" \
+              --notes-file "${NOTES_FILE}"
+          fi

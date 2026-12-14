@@ -19,14 +19,47 @@ from .model import build_model_index, compile_revo3_model
 from .paths import default_usd_path, default_xml_path
 
 
+def _safe_relpath_posix(target: Path, start: Path) -> str:
+    """Compute POSIX-formatted relative path, falling back to absolute POSIX path across Windows drives."""
+    try:
+        return Path(os.path.relpath(target, start)).as_posix()
+    except ValueError:
+        return target.resolve().as_posix()
+
+
 def joint_ctrl_to_xml_ctrl(
     q_cmd: np.ndarray,
     config: UnifiedConfig,
     *,
+    dq_cmd: np.ndarray | None = None,
+    kp_cmd: float | np.ndarray = 2.0,
+    kd_cmd: float | np.ndarray = 0.2,
     thumb_ctrl_space: str = "joint",
+    use_distilled: bool = False,
 ) -> np.ndarray:
-    """Map joint-space target angles `q_cmd` (in `config.joint_names` order) to MuJoCo `data.ctrl`."""
+    """Map joint-space targets `(q_cmd, optional dq_cmd)` (in `config.joint_names` order) to MuJoCo `data.ctrl`.
+
+    When `dq_cmd` is provided, uses the exact affine PD identity:
+    `Kp * (q_cmd - q) + Kd * (vel_mult * dq_cmd - dq) == Kp * ((q_cmd + (Kd * vel_mult / Kp) * dq_cmd) - q) - Kd * dq`
+    preserving all 21 actuators (`nu = 21`) with full MIT velocity feedforward.
+    """
     ctrl = np.asarray(q_cmd, dtype=np.float64).copy()
+    if dq_cmd is not None:
+        dqc = np.broadcast_to(np.asarray(dq_cmd, dtype=np.float64), ctrl.shape)
+        kp_arr = np.broadcast_to(np.asarray(kp_cmd, dtype=np.float64), ctrl.shape)
+        kd_arr = np.broadcast_to(np.asarray(kd_cmd, dtype=np.float64), ctrl.shape)
+        for j, jn in enumerate(config.joint_names):
+            p = config.joints[jn]
+            dm = p.distilled_native_mjcf if (use_distilled and p.distilled_native_mjcf) else None
+            kp_s = (dm["stiffness_nm_per_rad"] / 2.0) if dm else (p.k_t_nm_per_a * p.c_p_a_per_unit_rad)
+            kd_s = (dm["damping_nms_per_rad"] / 0.2) if dm else (p.k_t_nm_per_a * p.c_d_a_per_unit_rads)
+            kp_eff = kp_s * kp_arr[..., j]
+            kd_eff = kd_s * p.vel_mult * kd_arr[..., j]
+            ctrl[..., j] = ctrl[..., j] + np.where(
+                kp_eff > 1e-6,
+                (kd_eff / np.maximum(kp_eff, 1e-6)) * dqc[..., j],
+                0.0,
+            )
     if (
         thumb_ctrl_space == "tendon"
         and config.thumb_differential
@@ -89,7 +122,7 @@ def export_mujoco_xml(
         comp.set("meshdir", ".")
         comp.set("texturedir", ".")
     else:
-        rel_dir = Path(os.path.relpath(src_xml.parent, out_path.parent)).as_posix()
+        rel_dir = _safe_relpath_posix(src_xml.parent, out_path.parent)
         comp.set("meshdir", rel_dir)
         comp.set("texturedir", rel_dir)
 
@@ -311,15 +344,16 @@ def export_isaaclab_usda(
             shutil.copytree(src_tex, dst_tex, dirs_exist_ok=True)
         sublayer_rel = f"./{src_usd.name}"
     else:
-        sublayer_rel = Path(os.path.relpath(src_usd, out_path.parent)).as_posix()
+        sublayer_rel = _safe_relpath_posix(src_usd, out_path.parent)
 
     params = compute_isaaclab_si_params(config, kp_cmd=kp_cmd, kd_cmd=kd_cmd, sim_dt=sim_dt)
     eff_key = "effort_limit_peak_nm" if use_peak_effort else "effort_limit_cont_nm"
+    deg_scale = math.pi / 180.0
     lines = [
         "#usda 1.0",
         "(",
         '    defaultPrim = "revo3_single"',
-        '    doc = "REVO3-Unified-SysID identified OpenUSD overlay (true SI N*m, PhysX / Isaac Lab / Newton)."',
+        '    doc = "REVO3-Unified-SysID identified OpenUSD overlay (SI N*m; UsdPhysicsDriveAPI angular stiffness/damping in N*m/deg = SI * pi/180)."',
         "    metersPerUnit = 1",
         "    subLayers = [",
         f"        @{sublayer_rel}@",
@@ -337,6 +371,8 @@ def export_isaaclab_usda(
         fric = params["friction_nm"][jn]
         stiff = params["stiffness_nm_per_rad"][jn]
         damp_tot = round(params["damping_nms_per_rad"][jn] + params["viscous_b_mech_nms_per_rad"][jn], 6)
+        stiff_deg = round(stiff * deg_scale, 8)
+        damp_deg = round(damp_tot * deg_scale, 8)
         max_f = params[eff_key][jn]
         k_sp = params["passive_spring_stiffness_nm_per_rad"][jn]
         q_sp = params["passive_spring_ref_rad"][jn]
@@ -350,9 +386,11 @@ def export_isaaclab_usda(
             f"            float physics:upperLimit = {hi_d}",
             f"            float physxJoint:armature = {arm}",
             f"            float physxJoint:jointFriction = {fric}",
-            f"            float drive:angular:physics:stiffness = {stiff}",
-            f"            float drive:angular:physics:damping = {damp_tot}",
+            f"            float drive:angular:physics:stiffness = {stiff_deg}",
+            f"            float drive:angular:physics:damping = {damp_deg}",
             f"            float drive:angular:physics:maxForce = {max_f}",
+            f"            custom float revo3:driveStiffnessNmPerRad = {stiff}",
+            f"            custom float revo3:driveDampingNmsPerRad = {damp_tot}",
             f"            custom float revo3:passiveSpringStiffnessNmPerRad = {k_sp}",
             f"            custom float revo3:passiveSpringRefRad = {q_sp}",
             "        }",
@@ -393,13 +431,24 @@ UNIFIED_JSON_PATH = (_THIS_DIR / "{unified_json_name}").resolve()
 IDENTIFIED_SI_PARAMS = json.loads(PARAMS_JSON_PATH.read_text(encoding="utf-8"))
 
 
-def _si_gains(kp_cmd: float, kd_cmd: float) -> tuple[dict[str, float], dict[str, float]]:
+def _si_gains(
+    kp_cmd: float,
+    kd_cmd: float,
+    *,
+    include_viscous_in_damping: bool = False,
+) -> tuple[dict[str, float], dict[str, float]]:
     stiffness = {{j: float(s) * float(kp_cmd) for j, s in IDENTIFIED_SI_PARAMS["kp_scale_nm_per_unit_rad"].items()}}
     damping = {{
-        j: float(s) * float(kd_cmd) + float(IDENTIFIED_SI_PARAMS["viscous_b_mech_nms_per_rad"][j])
+        j: float(s) * float(kd_cmd)
+        + (float(IDENTIFIED_SI_PARAMS["viscous_b_mech_nms_per_rad"][j]) if include_viscous_in_damping else 0.0)
         for j, s in IDENTIFIED_SI_PARAMS["kd_scale_nms_per_unit_rad"].items()
     }}
     return stiffness, damping
+
+
+def _supports_field(cls, field_name: str) -> bool:
+    fields = getattr(cls, "__dataclass_fields__", None)
+    return bool(fields and field_name in fields)
 
 
 def _filter_cfg_kwargs(cls, kwargs: dict) -> dict:
@@ -441,7 +490,8 @@ def make_revo3_implicit_cfg(
     from isaaclab.actuators import ImplicitActuatorCfg
     from isaaclab.assets import ArticulationCfg
 
-    stiffness, damping = _si_gains(kp_cmd, kd_cmd)
+    has_visc = _supports_field(ImplicitActuatorCfg, "viscous_friction")
+    stiffness, damping = _si_gains(kp_cmd, kd_cmd, include_viscous_in_damping=not has_visc)
     eff = dict(IDENTIFIED_SI_PARAMS["effort_limit_peak_nm" if use_peak_effort else "effort_limit_cont_nm"])
     kw = _filter_cfg_kwargs(
         ImplicitActuatorCfg,
@@ -473,7 +523,8 @@ def make_revo3_delayed_pd_cfg(
     from isaaclab.actuators import DelayedPDActuatorCfg
     from isaaclab.assets import ArticulationCfg
 
-    stiffness, damping = _si_gains(kp_cmd, kd_cmd)
+    has_visc = _supports_field(DelayedPDActuatorCfg, "viscous_friction")
+    stiffness, damping = _si_gains(kp_cmd, kd_cmd, include_viscous_in_damping=not has_visc)
     eff = dict(IDENTIFIED_SI_PARAMS["effort_limit_peak_nm" if use_peak_effort else "effort_limit_cont_nm"])
     delays = list(IDENTIFIED_SI_PARAMS["delay_s"].values())
     min_d = max(0, int(round(min(delays) / sim_dt)))
@@ -512,7 +563,10 @@ def make_revo3_unified_greybox_cfg(
     from isaaclab.assets import ArticulationCfg
     from revo3_unified.isaaclab_actuator import Revo3UnifiedIsaacLabActuatorCfg
 
-    eff = dict(IDENTIFIED_SI_PARAMS["effort_limit_peak_nm"])
+    # Internal motor current/Back-EMF/i^2*t saturation is already enforced inside Revo3UnifiedIsaacLabActuator;
+    # set a generous outer PhysX safety ceiling so 2-motor differential, four-bar linkage Jacobian, and spring
+    # torques are not double-clipped at single-motor peak, and zero out authored USD drives/friction.
+    outer_eff = {{j: round(max(3.5, 4.0 * float(v)), 4) for j, v in IDENTIFIED_SI_PARAMS["effort_limit_peak_nm"].items()}}
     kw = _filter_cfg_kwargs(
         Revo3UnifiedIsaacLabActuatorCfg,
         dict(
@@ -523,8 +577,12 @@ def make_revo3_unified_greybox_cfg(
             sim_dt=float(sim_dt),
             include_passive_spring=bool(include_passive_spring),
             use_residual_head=bool(use_residual_head),
-            effort_limit_sim=eff,
-            effort_limit=eff,
+            stiffness=0.0,
+            damping=0.0,
+            friction=0.0,
+            viscous_friction=0.0,
+            effort_limit_sim=outer_eff,
+            effort_limit=outer_eff,
             armature=dict(IDENTIFIED_SI_PARAMS["armature"]),
         ),
     )
@@ -552,7 +610,6 @@ def distill_native_xml_params(
     t_cmd = np.arange(200, dtype=np.float64) * 0.02  # 4.0 s @ 50 Hz
     n_c = len(t_cmd)
     q_cmd = np.zeros((n_c, DOF), dtype=np.float64)
-    dq_cmd = np.zeros((n_c, DOF), dtype=np.float64)
     for ji, jn in enumerate(config.joint_names):
         lo_r, hi_r = (math.radians(v) for v in HW_LIMITS_DEG[jn])
         mid = 0.5 * (lo_r + hi_r)
@@ -563,6 +620,7 @@ def distill_native_xml_params(
         step_lo = mid - 0.70 * amp
         q_j = np.where(t_cmd < 2.0, chirp, np.where(t_cmd < 3.0, step_hi, step_lo))
         q_cmd[:, ji] = np.clip(q_j, lo_r + 0.01, hi_r - 0.01)
+    dq_cmd = np.gradient(q_cmd, t_cmd, axis=0)
 
     m_gb = compile_revo3_model(xml_path, align_hw_limits=True, dt=sim_dt, gravity=config.gravity)
     idx_gb = build_model_index(m_gb, config.joint_names)
@@ -581,29 +639,56 @@ def distill_native_xml_params(
 
     n_sim = int(math.ceil((float(t_cmd[-1]) + sim_dt) / sim_dt)) + 1
     t_sim = np.arange(n_sim, dtype=np.float64) * sim_dt
-    ctrl_delayed = np.empty((n_sim, DOF), dtype=np.float64)
+    q_delayed = np.empty((n_sim, DOF), dtype=np.float64)
+    dq_delayed = np.empty((n_sim, DOF), dtype=np.float64)
+    vel_mults = np.array([config.joints[jn].vel_mult for jn in config.joint_names], dtype=np.float64)
     for ji, jn in enumerate(config.joint_names):
         tl = t_sim - config.joints[jn].delay_ms * 1e-3
-        ctrl_delayed[:, ji] = zoh_interval_average(t_cmd, q_cmd[:, ji], tl, sim_dt, float(q_cmd[0, ji]))
+        q_delayed[:, ji] = zoh_interval_average(t_cmd, q_cmd[:, ji], tl, sim_dt, float(q_cmd[0, ji]))
+        dq_delayed[:, ji] = zoh_interval_average(t_cmd, dq_cmd[:, ji], tl, sim_dt, 0.0)
 
+    is_tendon_ctrl = mujoco.mj_name2id(m_nat, mujoco.mjtObj.mjOBJ_ACTUATOR, "act_thumb_diff_0") >= 0
     jids = [mujoco.mj_name2id(m_nat, mujoco.mjtObj.mjOBJ_JOINT, jn) for jn in config.joint_names]
-    aids = [mujoco.mj_name2id(m_nat, mujoco.mjtObj.mjOBJ_ACTUATOR, f"{jn}_actuator") for jn in config.joint_names]
+    aids: list[int] = []
+    for jn in config.joint_names:
+        if is_tendon_ctrl and config.thumb_differential and jn in THUMB_DIFF_PAIR:
+            t_idx = 0 if jn == THUMB_DIFF_PAIR[0] else 1
+            aid = mujoco.mj_name2id(m_nat, mujoco.mjtObj.mjOBJ_ACTUATOR, f"act_thumb_diff_{t_idx}")
+        else:
+            aid = mujoco.mj_name2id(m_nat, mujoco.mjtObj.mjOBJ_ACTUATOR, f"{jn}_actuator")
+        if aid < 0:
+            raise ValueError(f"Missing actuator for joint {jn!r} in temporary distillation MJCF")
+        aids.append(int(aid))
     qadrs = [int(m_nat.jnt_qposadr[j]) for j in jids]
     dofs = [int(m_nat.jnt_dofadr[j]) for j in jids]
     name_to_i = {jn: i for i, jn in enumerate(config.joint_names)}
+    T_mat = np.asarray(config.thumb_T, dtype=np.float64)
+
+    def _build_ctrl_matrix() -> np.ndarray:
+        kp_cur = np.maximum(m_nat.actuator_gainprm[aids, 0], 1e-6)
+        kd_cur = -m_nat.actuator_biasprm[aids, 2]
+        ctrl_m = q_delayed + ((kd_cur * vel_mults) / kp_cur)[None, :] * dq_delayed
+        if is_tendon_ctrl and config.thumb_differential:
+            i0_d, i1_d = name_to_i[THUMB_DIFF_PAIR[0]], name_to_i[THUMB_DIFF_PAIR[1]]
+            c0 = ctrl_m[:, i0_d].copy()
+            c1 = ctrl_m[:, i1_d].copy()
+            ctrl_m[:, i0_d] = T_mat[0, 0] * c0 + T_mat[0, 1] * c1
+            ctrl_m[:, i1_d] = T_mat[1, 0] * c0 + T_mat[1, 1] * c1
+        return ctrl_m
 
     def _sim_native_Active(act_is: list[int]) -> np.ndarray:
+        ctrl_now = _build_ctrl_matrix()
         d_nat.qpos[:] = 0.0
         d_nat.qvel[:] = 0.0
         for j in range(DOF):
             d_nat.qpos[qadrs[j]] = q_init[j]
-            d_nat.ctrl[aids[j]] = q_init[j]
+            d_nat.ctrl[aids[j]] = ctrl_now[0, j]
         mujoco.mj_forward(m_nat, d_nat)
         q_tr = np.empty((n_sim, len(act_is)), dtype=np.float64)
         for loc, j in enumerate(act_is):
             q_tr[0, loc] = d_nat.qpos[qadrs[j]]
         for s in range(1, n_sim):
-            d_nat.ctrl[aids] = ctrl_delayed[s - 1]
+            d_nat.ctrl[aids] = ctrl_now[s - 1]
             mujoco.mj_step(m_nat, d_nat)
             for loc, j in enumerate(act_is):
                 q_tr[s, loc] = d_nat.qpos[qadrs[j]]
@@ -726,6 +811,7 @@ def _evaluate_native_xml_core(
     *,
     dt: float = 0.002,
     apply_transport_delay: bool = True,
+    apply_velocity_ff: bool = True,
 ) -> dict[str, dict[str, Any]]:
     m = mujoco.MjModel.from_xml_path(str(xml_path))
     m.opt.timestep = float(dt)
@@ -733,10 +819,31 @@ def _evaluate_native_xml_core(
     d = mujoco.MjData(m)
 
     jids = np.array([mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n) for n in config.joint_names], dtype=np.int32)
-    aids = np.array([mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, f"{n}_actuator") for n in config.joint_names], dtype=np.int32)
+    is_tendon_ctrl = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, "act_thumb_diff_0") >= 0
+    aid_list: list[int] = []
+    for n in config.joint_names:
+        if is_tendon_ctrl and config.thumb_differential and n in THUMB_DIFF_PAIR:
+            t_idx = 0 if n == THUMB_DIFF_PAIR[0] else 1
+            aid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, f"act_thumb_diff_{t_idx}")
+        else:
+            aid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, f"{n}_actuator")
+        if aid < 0:
+            raise ValueError(f"Missing actuator for joint {n!r} in {xml_path}")
+        aid_list.append(int(aid))
+    aids = np.array(aid_list, dtype=np.int32)
     qadrs = np.array([m.jnt_qposadr[j] for j in jids], dtype=np.int32)
     dofs = np.array([m.jnt_dofadr[j] for j in jids], dtype=np.int32)
     name_to_i = {n: i for i, n in enumerate(config.joint_names)}
+    vel_mults = np.array([config.joints[n].vel_mult for n in config.joint_names], dtype=np.float64)
+    has_diff = (
+        is_tendon_ctrl
+        and config.thumb_differential
+        and THUMB_DIFF_PAIR[0] in name_to_i
+        and THUMB_DIFF_PAIR[1] in name_to_i
+    )
+    i0_diff = name_to_i[THUMB_DIFF_PAIR[0]] if has_diff else -1
+    i1_diff = name_to_i[THUMB_DIFF_PAIR[1]] if has_diff else -1
+    T_mat = np.asarray(config.thumb_T, dtype=np.float64)
 
     out: dict[str, dict[str, Any]] = {}
     for sname, seg in segments.items():
@@ -751,6 +858,9 @@ def _evaluate_native_xml_core(
         n_sim = int(math.ceil((float(max(t_rel[-1], tc_rel[-1])) + dt) / dt)) + 1
         t_sim = np.arange(n_sim, dtype=np.float64) * dt
 
+        base_gain = m.actuator_gainprm[aids, 0].copy()
+        base_kd = -m.actuator_biasprm[aids, 2].copy()
+
         ctrl_mat = np.empty((n_sim, DOF), dtype=np.float64)
         kp_mat = np.broadcast_to(np.asarray(seg["kp_cmd"], dtype=np.float64), seg["q_cmd"].shape)
         kd_mat = np.broadcast_to(np.asarray(seg["kd_cmd"], dtype=np.float64), seg["q_cmd"].shape)
@@ -758,28 +868,45 @@ def _evaluate_native_xml_core(
         kdc_sim = np.empty((n_sim, len(act_ids)), dtype=np.float64)
 
         act_set = set(act_ids)
-        for j in range(DOF):
-            if j in act_set:
-                d_s = (config.joints[config.joint_names[j]].delay_ms * 1e-3) if apply_transport_delay else 0.0
-                tl = t_sim - d_s
-                ctrl_mat[:, j] = zoh_interval_average(tc_rel, seg["q_cmd"][:, j], tl, dt, float(seg["q_cmd"][0, j]))
-            else:
-                ctrl_mat[:, j] = float(seg["q_cmd"][0, j])
+        loc_map = {j: loc for loc, j in enumerate(act_ids)}
         for loc, j in enumerate(act_ids):
             d_s = (config.joints[config.joint_names[j]].delay_ms * 1e-3) if apply_transport_delay else 0.0
             tl = t_sim - d_s
             kpc_sim[:, loc] = zoh_interval_average(tc_rel, kp_mat[:, j], tl, dt, float(kp_mat[0, j]))
             kdc_sim[:, loc] = zoh_interval_average(tc_rel, kd_mat[:, j], tl, dt, float(kd_mat[0, j]))
 
-        base_gain = m.actuator_gainprm[aids, 0].copy()
-        base_kd = -m.actuator_biasprm[aids, 2].copy()
+        for j in range(DOF):
+            if j in act_set:
+                d_s = (config.joints[config.joint_names[j]].delay_ms * 1e-3) if apply_transport_delay else 0.0
+                tl = t_sim - d_s
+                qc_j = zoh_interval_average(tc_rel, seg["q_cmd"][:, j], tl, dt, float(seg["q_cmd"][0, j]))
+                if apply_velocity_ff:
+                    dqc_j = zoh_interval_average(tc_rel, seg["dq_cmd"][:, j], tl, dt, 0.0)
+                    loc = loc_map[j]
+                    kp_s_vec = base_gain[j] * (kpc_sim[:, loc] / 2.0)
+                    kd_s_vec = base_kd[j] * (kdc_sim[:, loc] / 0.2) * vel_mults[j]
+                    qc_j = qc_j + np.where(kp_s_vec > 1e-6, (kd_s_vec / np.maximum(kp_s_vec, 1e-6)) * dqc_j, 0.0)
+                ctrl_mat[:, j] = qc_j
+            else:
+                ctrl_mat[:, j] = float(seg["q_cmd"][0, j])
+
+        if has_diff:
+            c0 = ctrl_mat[:, i0_diff].copy()
+            c1 = ctrl_mat[:, i1_diff].copy()
+            ctrl_mat[:, i0_diff] = T_mat[0, 0] * c0 + T_mat[0, 1] * c1
+            ctrl_mat[:, i1_diff] = T_mat[1, 0] * c0 + T_mat[1, 1] * c1
 
         d.qpos[:] = 0.0
         d.qvel[:] = 0.0
         q0 = np.clip(seg["q_meas"][0], m.jnt_range[jids, 0], m.jnt_range[jids, 1])
         d.qpos[qadrs] = q0
         d.qvel[dofs] = dq_fd[0]
-        d.ctrl[aids] = q0
+        q0_ctrl = q0.copy()
+        if has_diff:
+            q0_0, q0_1 = float(q0_ctrl[i0_diff]), float(q0_ctrl[i1_diff])
+            q0_ctrl[i0_diff] = T_mat[0, 0] * q0_0 + T_mat[0, 1] * q0_1
+            q0_ctrl[i1_diff] = T_mat[1, 0] * q0_0 + T_mat[1, 1] * q0_1
+        d.ctrl[aids] = q0_ctrl
         mujoco.mj_forward(m, d)
 
         q_sim = np.empty((n_sim, len(act_ids)), dtype=np.float64)
@@ -804,6 +931,27 @@ def _evaluate_native_xml_core(
         m.actuator_biasprm[aids, 1] = -base_gain
         m.actuator_biasprm[aids, 2] = -base_kd
 
+        if not (np.all(np.isfinite(q_sim)) and np.all(np.isfinite(dq_sim))):
+            nan_v = float("nan")
+            out[sname] = {
+                "rmse_deg": nan_v,
+                "p95_deg": nan_v,
+                "max_deg": nan_v,
+                "dq_rmse_dps": nan_v,
+                "current_rmse_ma": None,
+                "current_r2": None,
+                "per_joint": {
+                    config.joint_names[j]: {
+                        "rmse_deg": nan_v,
+                        "p95_deg": nan_v,
+                        "max_deg": nan_v,
+                        "current_rmse_ma": None,
+                    }
+                    for j in act_ids
+                },
+            }
+            continue
+
         q_ev = np.column_stack([np.interp(t_rel, t_sim, q_sim[:, loc]) for loc in range(len(act_ids))])
         dq_ev = np.column_stack([np.interp(t_rel, t_sim, dq_sim[:, loc]) for loc in range(len(act_ids))])
         v = t_rel >= 0.25
@@ -815,14 +963,14 @@ def _evaluate_native_xml_core(
             "p95_deg": float(np.percentile(np.abs(eq_deg), 95)),
             "max_deg": float(np.max(np.abs(eq_deg))),
             "dq_rmse_dps": float(np.sqrt(np.mean(edq_dps**2))),
-            "current_rmse_ma": 0.0,
-            "current_r2": 0.0,
+            "current_rmse_ma": None,
+            "current_r2": None,
             "per_joint": {
                 config.joint_names[j]: {
                     "rmse_deg": round(float(np.sqrt(np.mean(eq_deg[:, loc] ** 2))), 3),
                     "p95_deg": round(float(np.percentile(np.abs(eq_deg[:, loc]), 95)), 3),
                     "max_deg": round(float(np.max(np.abs(eq_deg[:, loc]))), 3),
-                    "current_rmse_ma": 0.0,
+                    "current_rmse_ma": None,
                 }
                 for loc, j in enumerate(act_ids)
             },
@@ -837,6 +985,7 @@ def evaluate_native_xml_on_segments(
     *,
     dt: float = 0.002,
     apply_transport_delay: bool = True,
+    apply_velocity_ff: bool = True,
     use_distilled: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """Evaluate a pure standalone exported `revo3_right_unified.xml` using vanilla `mj_step(m, d)`.
@@ -857,12 +1006,20 @@ def evaluate_native_xml_on_segments(
                 sim_dt=dt,
                 use_distilled=use_distilled,
             )
-            return _evaluate_native_xml_core(xp, config, segments, dt=dt, apply_transport_delay=apply_transport_delay)
+            return _evaluate_native_xml_core(
+                xp, config, segments, dt=dt,
+                apply_transport_delay=apply_transport_delay,
+                apply_velocity_ff=apply_velocity_ff,
+            )
 
     xp = Path(xml_or_cfg).expanduser().resolve()
     assert isinstance(cfg_or_segments, UnifiedConfig)
     assert segments_opt is not None
-    return _evaluate_native_xml_core(xp, cfg_or_segments, segments_opt, dt=dt, apply_transport_delay=apply_transport_delay)
+    return _evaluate_native_xml_core(
+        xp, cfg_or_segments, segments_opt, dt=dt,
+        apply_transport_delay=apply_transport_delay,
+        apply_velocity_ff=apply_velocity_ff,
+    )
 
 
 def export_all_assets(

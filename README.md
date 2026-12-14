@@ -1,77 +1,118 @@
-# RevoSysID
+# BrainCo REVO3 Ultra21 系统辨识、三维连通与仿真资产套件（Ubuntu & Windows 版 v1.3.0）
 
-Closed-loop 21-DoF system identification and simulation asset toolkit for the **BrainCo REVO3 Ultra21** dexterous hand.
-
-This repository provides:
-- **Ready-to-use simulation assets** for **MuJoCo** and **Isaac Lab / Isaac Sim** with identified actuator and joint dynamics in SI units (`N·m`, `kg·m²`).
-- **Command-line tools (`revo3-unified`)** to fit custom hardware recordings, export standalone asset bundles, and generate domain-randomization (DR) parameters for Sim-to-Real reinforcement learning.
+> 面向 **Ubuntu 22.04 / 24.04（x86_64 / aarch64）** 与 **Windows 10 / 11（x64）** 的跨平台一体化交付套件。
+> 基于 BrainCo 官方 `RevoSysID v1.3.0` 统一电-机灰盒内核构建，集成 **PySide6 原生桌面端三维双姿态（期望轨迹 + 真机反馈）工作台**、**5 步中文 Web 引导上位机**、**RS-485 5Mbps 连通监控与强制急停回读链路**、**预编译多核 C 加速辨识引擎（Ubuntu `.so` / Windows `.dll`）**、**独立预标定 MuJoCo / Isaac Lab / OpenUSD 资产**与 **拉普拉斯后验域随机化（Posterior DR）**。
 
 ---
 
-## 1. Installation
+## 一、30 秒选择你的使用路径
 
-**Requirements:** Linux or macOS, Python >= 3.10 (`gcc` or `clang` is recommended for automatic native C acceleration; Python fallback is used otherwise).
+| 你的目标 | 推荐路径 | Ubuntu 执行 | Windows 执行 |
+| :--- | :--- | :--- | :--- |
+| **免安装直接打开三维连通与双姿态可视化工作台** | **路径 O：独立桌面发行包** | 解压 `RevoSysID-Ubuntu-*.tar.gz` → `./RevoSysID-Qt` | 解压 `RevoSysID-Windows-*.zip` → 双击 `RevoSysID-Qt.bat` |
+| **只想直接跑 MuJoCo / Isaac Lab 仿真或 RL 训练（无真机）** | **路径 A：直接拷贝独立资产** | 直接拷贝 [`ready_to_use_assets/`](./ready_to_use_assets/) 即可，无需安装 | 直接拷贝 [`ready_to_use_assets/`](./ready_to_use_assets/) 即可，无需安装 |
+| **源码环境连接真机：三维实时监控 / 闭环轨迹跟踪 / 采数回放** | **路径 B：PySide6 原生桌面端** | `./install.sh --with-hardware` → `./start_qt_gui.sh` | `install.bat --with-hardware` → `start_qt_gui.bat` |
+| **给手里的 REVO3 重新做 50Hz 安全采数与三阶段辨识** | **路径 C：Web 向导或 CLI** | `./start_gui.sh` 或 `revo3-unified fit ...` | `start_gui.bat` 或 `revo3-unified fit ...` |
+
+---
+
+## 二、交付包目录结构
+
+```text
+RevoSysID-Linux-v1.2.0/
+├── README.md                            # 使用说明（安装/仿真接入/真机采数/CLI/常见问题）
+├── LICENSE                              # MIT 开源许可
+├── install.sh                           # Linux 一键安装脚本（支持 --sim-only / --with-hardware / --cn-mirror）
+├── start_gui.sh                         # 一键启动中文 5 步浏览器引导上位机（自动适配 SSH 远程服务器）
+│
+├── ready_to_use_assets/                 # 【开箱即用】预导出独立 MuJoCo + Isaac Lab + 后验 DR 资产包
+│   ├── revo3_right_unified.xml          #   MuJoCo 真 SI 闭环模型（含 45° 拇指差速肌腱，ctrl[0..20] 1:1 映射）
+│   ├── meshes/ & textures/              #   全套视觉与凸分解碰撞网格
+│   ├── revo3_right_unified.usda         #   Isaac Sim / Isaac Lab OpenUSD 叠加层（真 SI N·m 参数）
+│   ├── revo3_right.usd                  #   底层几何 OpenUSD 资产
+│   ├── isaaclab_revo3_cfg.py            #   Isaac Lab ArticulationCfg 构建器（DelayedPD / Implicit / 完整灰盒）
+│   ├── isaaclab_actuator_params_si.json #   每关节真 SI 参数表（刚度/阻尼/摩擦/电枢惯量/力矩限幅/时延）
+│   ├── revo3_right_unified.json         #   完整 21-DoF 电-机灰盒与拉普拉斯后验 DR 配置
+│   ├── posterior_dr_1024.npz            #   预采样 1024 组相关后验 DR 环境参数（可直接喂给 RL）
+│   └── benchmark_report.json            #   出厂实测留出精度验证报告
+│
+├── examples/                            # 5 个可直接运行的最小示例脚本
+│   ├── 01_mujoco_quickstart.py          #   原生 MuJoCo 加载 + 21 关节映射打印（支持 --viewer）
+│   ├── 02_greybox_sim_quickstart.py     #   Python 完整灰盒仿真（C 核加速 + 2ms vs 12.5ms 80Hz RL 对比）
+│   ├── 03_isaaclab_integration.py       #   Isaac Lab 三模式接入示范 + 批处理 SI 执行器核测试
+│   ├── 04_posterior_dr_rl.py            #   加载/动态采样拉普拉斯后验 DR 参数
+│   └── 05_check_custom_dataset.py       #   自定义真机数据格式预检（查维度/时间轴/rad/A 单位）
+│
+├── src/revo3_unified/                   # 核心源码（v1.2.0 物理引擎 + RS-485 安全采集 + Web 上位机）
+├── assets/ · plans/ · data/ · pretrained/ · tests/
+```
+
+---
+
+## 三、Linux 环境安装（1 分钟）
+
+**系统要求**：Ubuntu 22.04 / 24.04（x86_64 或 aarch64），Python ≥ 3.10，推荐安装 `gcc`（`sudo apt install -y build-essential`）以自动启用原生 C 加速核。
 
 ```bash
-git clone https://github.com/BrainCoTech/RevoSysID.git
-cd RevoSysID
+tar -xzf RevoSysID-Linux-v1.2.0.tar.gz
+cd RevoSysID-Linux-v1.2.0
 
-python3 -m venv .venv
+# 1）纯仿真 / 离线辨识 / 资产导出（无需真机 SDK）
+./install.sh --sim-only
+
+# 2）若需要连接 REVO3 真机采数（同时安装 bc-revo3-sdk>=2.3.2）
+./install.sh --with-hardware
+
+# 国内网络可追加 --cn-mirror 启用清华 PyPI 镜像加速：
+# ./install.sh --with-hardware --cn-mirror
+```
+
+> **Linux 串口权限提示（仅连接真机时需要，一次性配置）**：
+> 若扫描串口报 `Permission denied: /dev/ttyUSB0`，执行以下命令后重新登录终端：
+> ```bash
+> sudo usermod -aG dialout $USER
+> ```
+
+安装脚本会自动运行 `revo3-unified demo` 零硬件自检。激活环境后即可直接运行全部示例：
+
+```bash
 source .venv/bin/activate
-pip install -e .
-
-# Optional extras:
-# pip install -e ".[hardware]"   # BrainCo REVO3 hardware SDK
-# pip install -e ".[dev]"        # pytest suite
-```
-
-Verify the installation (no hardware required):
-
-```bash
-revo3-unified demo
+python examples/01_mujoco_quickstart.py
+python examples/02_greybox_sim_quickstart.py
+python examples/03_isaaclab_integration.py
+python examples/04_posterior_dr_rl.py
+python examples/05_check_custom_dataset.py
 ```
 
 ---
 
-## 2. Using Pre-Identified Simulation Assets
+## 四、仿真资产直接接入（路径 A）
 
-Pre-identified right-hand assets are bundled under `pretrained/revo3_right_v1/`:
+将 `ready_to_use_assets/` 整个目录复制到你的项目中即可脱离本仓库独立使用：
 
-| File | Target | Description |
-| :--- | :--- | :--- |
-| `revo3_right_unified.xml` | MuJoCo | MJCF model with identified 21-DoF dynamics (`data.ctrl[0..20]` maps 1:1 to joints) |
-| `revo3_right_unified.usda` | Isaac Sim / Isaac Lab | OpenUSD overlay referencing `assets/revo3_right/revo3_right.usd` |
-| `isaaclab_revo3_cfg.py` | Isaac Lab | Ready-to-use `ArticulationCfg` builders |
-| `revo3_right_unified.json` | Python / Grey-Box Sim | Full identified electro-mechanical & posterior DR configuration |
-| `isaaclab_actuator_params_si.json` | Custom Simulators | Per-joint SI stiffness, damping, friction, armature, and effort limits |
-
-### Load in MuJoCo
+### 1. MuJoCo（零 Python 回调，原生 `mj_step`）
 
 ```python
 import mujoco
 
-# Option A: Vanilla MuJoCo XML (zero Python callbacks required)
-model = mujoco.MjModel.from_xml_path("pretrained/revo3_right_v1/revo3_right_unified.xml")
+model = mujoco.MjModel.from_xml_path("ready_to_use_assets/revo3_right_unified.xml")
 data = mujoco.MjData(model)
+
+# data.ctrl[0..20] 与 21 个关节 1:1 严格对齐，单位为弧度 [rad]
+data.ctrl[:] = 0.0
 mujoco.mj_step(model, data)
-
-# Option B: Full closed-loop grey-box simulator in Python
-from revo3_unified import UnifiedConfig, UnifiedRevo3Model, default_pretrained_json
-
-cfg = UnifiedConfig.load(default_pretrained_json())
-sim_model = UnifiedRevo3Model.from_config(cfg)
 ```
 
-### Load in Isaac Lab
+### 2. Isaac Lab / Isaac Sim
 
 ```python
 import sys
-sys.path.append("pretrained/revo3_right_v1")
+sys.path.append("ready_to_use_assets")
 
 from isaaclab_revo3_cfg import (
-    make_revo3_delayed_pd_cfg,       # Standard DelayedPDActuatorCfg (recommended for RL)
-    make_revo3_implicit_cfg,         # Lightweight ImplicitActuatorCfg (high-throughput RL)
-    make_revo3_unified_greybox_cfg,  # Full grey-box actuator (requires `pip install -e .`)
+    make_revo3_delayed_pd_cfg,       # 标准 RL 训练推荐（真 SI 刚度/阻尼/限幅 + 实测通信延时）
+    make_revo3_implicit_cfg,         # 超大并行环境数高吞吐模式
+    make_revo3_unified_greybox_cfg,  # 最高保真灰盒执行器（45° 拇指差速 + 齿隙 + i²t 热限流）
 )
 
 robot_cfg = make_revo3_delayed_pd_cfg(kp_cmd=2.0, kd_cmd=0.2, sim_dt=0.002)
@@ -79,58 +120,78 @@ robot_cfg = make_revo3_delayed_pd_cfg(kp_cmd=2.0, kd_cmd=0.2, sim_dt=0.002)
 
 ---
 
-## 3. CLI Usage
+## 五、真机采数、辨识与中文 Web 上位机（路径 B）
 
-### Export a Standalone Asset Bundle
-
-Copy all meshes, textures, USD assets, and identified configurations into a self-contained folder that can be moved into any external project:
+### 方式 1：浏览器 5 步中文引导上位机（最推荐）
 
 ```bash
-revo3-unified export \
-  --out outputs/revo3_assets \
-  --kp-cmd 2.0 \
-  --kd-cmd 0.2 \
-  --sim-dt 0.002 \
-  --standalone
+./start_gui.sh
 ```
 
-### Fit a Model on Custom Hardware Data
+- **本机桌面 Linux**：自动打开 `http://127.0.0.1:8765`。
+- **远程 SSH Linux 服务器**：脚本自动检测 `$SSH_CONNECTION` 并切换为 `--host 0.0.0.0 --no-browser`，在本地电脑执行 `ssh -L 8765:127.0.0.1:8765 <user>@<服务器IP>` 后打开本地浏览器 `http://127.0.0.1:8765` 即可。
+- 界面内置顶部常驻红色 **`■ E-STOP 软件急停`** 按钮，且实机采数前强制要求先通过 **Dry-Run 预检**。
 
-Identify parameters from one or more recorded `.npz` datasets or 50 Hz capture directories (`manifest.json`) and automatically export MuJoCo and Isaac Lab assets:
+### 方式 2：纯命令行工具（`revo3-unified`）
 
 ```bash
-revo3-unified fit \
-  --dataset path/to/your_capture.npz \
-  --out outputs/my_hand \
-  --kp-cmd 2.0 \
-  --kd-cmd 0.2 \
-  --sim-dt 0.002 \
-  --standalone
+source .venv/bin/activate
+
+revo3-unified demo                                               # 零硬件自检
+revo3-unified scan                                               # 只读扫描 RS-485 总线设备
+revo3-unified status                                             # 只读查看 21 关节角度/电流/故障码
+revo3-unified estop                                              # 立即下发硬件 software_stop 急停
+
+revo3-unified collect --mode quick --out captures/my_hand        # Dry-Run 碰撞与限位强校验（不动电机）
+revo3-unified collect --mode quick --out captures/my_hand --run  # 真机快速安全采数（3组正交增益，约11分钟）
+revo3-unified collect --mode full  --out captures/my_hand --run  # 真机完整安全采数（7组正交增益，约25分钟）
+
+revo3-unified fit --dataset captures/my_hand --out outputs/my_hand --standalone   # 3阶段自动辨识并导出
+revo3-unified eval --dts 0.002 0.0125 --compare-native-xml       # 评测模型多步长与原生 XML 精度
+revo3-unified export --out outputs/my_assets --kp-cmd 2.0 --kd-cmd 0.2 --sim-dt 0.002 --standalone
+revo3-unified sample-dr --num-envs 1024 --out outputs/dr.npz     # 采样拉普拉斯后验 DR 环境参数
 ```
 
-### Sample Domain Randomization (DR) Parameters
+> **安全红线**：真机运动前请务必将灵巧手稳固夹持在台架上、确保五指全行程无任何障碍物，并保持物理断电开关触手可及。`collect` 命令默认处于 **Dry-Run** 状态，仅显式传入 `--run` 时才会驱动电机。
 
-Generate correlated per-environment physical parameter samples (`.npz`) for Sim-to-Real policy training:
+---
+
+## 六、出厂预标定右手精度参考（真机未见测试集）
+
+| 测试集 / 步长 | 位置 RMSE | 说明 |
+| :--- | :---: | :--- |
+| 五指未见宽频留出（`dt = 2 ms`） | **1.025°** | 原生纯 MuJoCo XML 导出仅 **1.039°** |
+| 大拇指 45° 差速耦合 `CMP / CMR`（`dt = 2 ms`） | **0.889°** | `CMP 0.904° / CMR 0.873°`，双电机正交 `<fixed>` 肌腱 |
+| OOD 快速阶跃（`dt = 2 ms`） | **0.918°** | 高动态冲击与限幅保护 |
+| OOD 高阻尼增益（`Kp=1.8, Kd=0.36`） | **1.375°** | 跨控制增益泛化能力 |
+| OOD 微幅回程差（齿隙） | **0.571°** | Play 滞环齿隙与 Stribeck 静摩擦 |
+| **80 Hz RL 粗步长（`dt = 12.5 ms`）** | **1.143°** | `IMPLICITFAST` 隐显分裂，跨步长稳定无发散 |
+
+---
+
+## 七、常见问题速查（FAQ）
+
+| 现象 / 报错 | 解决方法 |
+| :--- | :--- |
+| 拷贝 XML / USDA 后报找不到 `meshes/*.STL` 或 `revo3_right.usd` | 直接拷贝整个 `ready_to_use_assets/` 目录，或导出时加 `--standalone` |
+| 扫描串口报 `Permission denied: /dev/ttyUSB0` | 执行 `sudo usermod -aG dialout $USER` 后重新登录终端 |
+| `./install.sh` 报 `python3 -m venv` 失败 | 执行 `sudo apt update && sudo apt install -y python3-venv` 后重跑 |
+| 自检显示 `Python fallback`（仿真/辨识较慢） | 执行 `sudo apt install -y build-essential` 后重跑 `revo3-unified demo` 自动编译 C 核 |
+| 实机采数提示 `software stop is latched` | 确认手指净空后追加 `--recover-stop`（Web 界面勾选安全确认后默认自动恢复） |
+| 关节序号映射不明确 | 运行 `python examples/01_mujoco_quickstart.py` 会完整打印 `ctrl[0..20]` 对应关节名与限位 |
+
+---
+
+## 八、运行自动化验收测试
 
 ```bash
-revo3-unified sample-dr \
-  --num-envs 1024 \
-  --sigma-scale 1.0 \
-  --out outputs/posterior_dr_1024.npz
-```
-
-### Evaluate Model Accuracy
-
-Evaluate an identified configuration across holdout trajectories:
-
-```bash
-revo3-unified eval \
-  --dts 0.002 0.0125 \
-  --compare-native-xml
+./install.sh --sim-only --dev
+source .venv/bin/activate
+pytest -v
 ```
 
 ---
 
-## 4. License
+## 九、开源许可
 
-Released under the [MIT License](LICENSE).
+本交付包基于 [BrainCoTech/RevoSysID](https://github.com/BrainCoTech/RevoSysID) 构建，遵循 [MIT License](./LICENSE)。

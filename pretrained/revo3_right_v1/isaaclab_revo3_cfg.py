@@ -25,13 +25,24 @@ UNIFIED_JSON_PATH = (_THIS_DIR / "revo3_right_unified.json").resolve()
 IDENTIFIED_SI_PARAMS = json.loads(PARAMS_JSON_PATH.read_text(encoding="utf-8"))
 
 
-def _si_gains(kp_cmd: float, kd_cmd: float) -> tuple[dict[str, float], dict[str, float]]:
+def _si_gains(
+    kp_cmd: float,
+    kd_cmd: float,
+    *,
+    include_viscous_in_damping: bool = False,
+) -> tuple[dict[str, float], dict[str, float]]:
     stiffness = {j: float(s) * float(kp_cmd) for j, s in IDENTIFIED_SI_PARAMS["kp_scale_nm_per_unit_rad"].items()}
     damping = {
-        j: float(s) * float(kd_cmd) + float(IDENTIFIED_SI_PARAMS["viscous_b_mech_nms_per_rad"][j])
+        j: float(s) * float(kd_cmd)
+        + (float(IDENTIFIED_SI_PARAMS["viscous_b_mech_nms_per_rad"][j]) if include_viscous_in_damping else 0.0)
         for j, s in IDENTIFIED_SI_PARAMS["kd_scale_nms_per_unit_rad"].items()
     }
     return stiffness, damping
+
+
+def _supports_field(cls, field_name: str) -> bool:
+    fields = getattr(cls, "__dataclass_fields__", None)
+    return bool(fields and field_name in fields)
 
 
 def _filter_cfg_kwargs(cls, kwargs: dict) -> dict:
@@ -73,7 +84,8 @@ def make_revo3_implicit_cfg(
     from isaaclab.actuators import ImplicitActuatorCfg
     from isaaclab.assets import ArticulationCfg
 
-    stiffness, damping = _si_gains(kp_cmd, kd_cmd)
+    has_visc = _supports_field(ImplicitActuatorCfg, "viscous_friction")
+    stiffness, damping = _si_gains(kp_cmd, kd_cmd, include_viscous_in_damping=not has_visc)
     eff = dict(IDENTIFIED_SI_PARAMS["effort_limit_peak_nm" if use_peak_effort else "effort_limit_cont_nm"])
     kw = _filter_cfg_kwargs(
         ImplicitActuatorCfg,
@@ -105,7 +117,8 @@ def make_revo3_delayed_pd_cfg(
     from isaaclab.actuators import DelayedPDActuatorCfg
     from isaaclab.assets import ArticulationCfg
 
-    stiffness, damping = _si_gains(kp_cmd, kd_cmd)
+    has_visc = _supports_field(DelayedPDActuatorCfg, "viscous_friction")
+    stiffness, damping = _si_gains(kp_cmd, kd_cmd, include_viscous_in_damping=not has_visc)
     eff = dict(IDENTIFIED_SI_PARAMS["effort_limit_peak_nm" if use_peak_effort else "effort_limit_cont_nm"])
     delays = list(IDENTIFIED_SI_PARAMS["delay_s"].values())
     min_d = max(0, int(round(min(delays) / sim_dt)))
@@ -144,7 +157,10 @@ def make_revo3_unified_greybox_cfg(
     from isaaclab.assets import ArticulationCfg
     from revo3_unified.isaaclab_actuator import Revo3UnifiedIsaacLabActuatorCfg
 
-    eff = dict(IDENTIFIED_SI_PARAMS["effort_limit_peak_nm"])
+    # Internal motor current/Back-EMF/i^2*t saturation is already enforced inside Revo3UnifiedIsaacLabActuator;
+    # set a generous outer PhysX safety ceiling so 2-motor differential, four-bar linkage Jacobian, and spring
+    # torques are not double-clipped at single-motor peak, and zero out authored USD drives/friction.
+    outer_eff = {j: round(max(3.5, 4.0 * float(v)), 4) for j, v in IDENTIFIED_SI_PARAMS["effort_limit_peak_nm"].items()}
     kw = _filter_cfg_kwargs(
         Revo3UnifiedIsaacLabActuatorCfg,
         dict(
@@ -155,8 +171,12 @@ def make_revo3_unified_greybox_cfg(
             sim_dt=float(sim_dt),
             include_passive_spring=bool(include_passive_spring),
             use_residual_head=bool(use_residual_head),
-            effort_limit_sim=eff,
-            effort_limit=eff,
+            stiffness=0.0,
+            damping=0.0,
+            friction=0.0,
+            viscous_friction=0.0,
+            effort_limit_sim=outer_eff,
+            effort_limit=outer_eff,
             armature=dict(IDENTIFIED_SI_PARAMS["armature"]),
         ),
     )

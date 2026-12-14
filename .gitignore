@@ -1,10 +1,14 @@
 __pycache__/
 *.py[cod]
 *.so
+*.dll
+*.dylib
 *.egg-info/
 .eggs/
 build/
 dist/
+dist_release/
+release_assets/
 .venv/
 .pytest_cache/
 outputs/
