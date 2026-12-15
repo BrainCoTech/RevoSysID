@@ -42,6 +42,7 @@ _C_SOURCE = r"""
 #include <pthread.h>
 #define REVO3_EXPORT
 #endif
+#pragma STDC FP_CONTRACT OFF
 
 static inline double clipd(double x, double lo, double hi) {
     return x < lo ? lo : (x > hi ? hi : x);
@@ -876,16 +877,16 @@ def compile_c_kernel_to(out_path: Path, mujoco_mod: Any, *, portable: bool = Fal
         last_err = ""
         if cc is not None:
             if sys.platform == "win32":
-                base_cmd = [cc, "-O3", "-shared", f"-I{inc_dir}", str(c_file), str(mj_lib), "-o", str(tmp_so)]
-                cmds = [base_cmd] if portable else [[cc, "-O3", "-march=native", "-shared", f"-I{inc_dir}", str(c_file), str(mj_lib), "-o", str(tmp_so)], base_cmd]
+                base_cmd = [cc, "-O3", "-ffp-contract=off", "-shared", f"-I{inc_dir}", str(c_file), str(mj_lib), "-o", str(tmp_so)]
+                cmds = [base_cmd] if portable else [[cc, "-O3", "-ffp-contract=off", "-march=native", "-shared", f"-I{inc_dir}", str(c_file), str(mj_lib), "-o", str(tmp_so)], base_cmd]
             else:
                 arch_flag = "-mcpu=native" if sys.platform == "darwin" else "-march=native"
                 base_cmd = [
-                    cc, "-O3", "-shared", "-fPIC",
+                    cc, "-O3", "-ffp-contract=off", "-shared", "-fPIC",
                     f"-I{inc_dir}", str(c_file), str(mj_lib),
                     f"-Wl,-rpath,{mj_lib.parent}", "-lpthread", "-lm", "-o", str(tmp_so),
                 ]
-                cmds = [base_cmd] if portable else [[cc, "-O3", arch_flag, *base_cmd[2:]], base_cmd]
+                cmds = [base_cmd] if portable else [[cc, "-O3", "-ffp-contract=off", arch_flag, *base_cmd[3:]], base_cmd]
             for cmd in cmds:
                 proc = subprocess.run(cmd, capture_output=True, text=True)
                 if proc.returncode == 0 and tmp_so.is_file():

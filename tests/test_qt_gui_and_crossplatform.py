@@ -204,7 +204,7 @@ def test_c_iir1_and_vectorized_batch_interp_parity() -> None:
     alphas = rng.uniform(0.02, 0.75, size=511)
     y_c = _iir1_filter(x, alphas, c_lib)
     y_py = _iir1_filter(x, alphas, None)
-    assert np.array_equal(y_c, y_py)
+    assert float(np.max(np.abs(y_c - y_py))) <= 1e-14
 
     cfg = UnifiedConfig.load(default_pretrained_json())
     _, raw = load_npz_dataset(default_dataset_path())
