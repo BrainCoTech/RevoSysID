@@ -496,3 +496,111 @@ def importlib_has_pyside6() -> bool:
     import importlib.util
 
     return importlib.util.find_spec("PySide6") is not None
+
+
+def test_v134_post1_audit_regressions(tmp_path: Path) -> None:
+    """Verify fixes for all bugs discovered in RevoSysID-Source-v1.3.3.post1."""
+    import io
+    import json
+    import threading
+    import time
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+    import zipfile
+
+    from revo3_unified.gui_server import GuiAppState, _discover_models, create_gui_server
+    from revo3_unified.paths import default_pretrained_json, package_dir
+
+    # 1. _discover_models must canonicalize paths so relative/un-resolved last_fit paths never produce duplicates,
+    #    and must block paths outside allowed workspace roots.
+    st = GuiAppState(work_root=tmp_path)
+    out_fit = tmp_path / "outputs" / "hand_run1"
+    out_fit.mkdir(parents=True)
+    cfg_p = out_fit / "revo3_right_unified.json"
+    cfg_p.write_text(default_pretrained_json().read_text(encoding="utf-8"), encoding="utf-8")
+
+    rel_trick = out_fit / ".." / "hand_run1" / "revo3_right_unified.json"
+    models = _discover_models(
+        tmp_path,
+        {"id": "fit_1", "config_json": str(rel_trick), "serial_number": "BCUTR2291"},
+        is_allowed=st.is_allowed_path,
+    )
+    matching = [m for m in models if Path(m["path"]).resolve() == cfg_p.resolve()]
+    assert len(matching) == 1, f"Duplicate model entries detected: {matching}"
+
+    # 2. stop_active_job() must synchronously join _reader so an immediate next start_subprocess_job() never races!
+    st.start_subprocess_job("fit", [sys.executable, "-c", "import time; time.sleep(30)"])
+    assert st.stop_active_job() is True
+    assert st._proc is None
+    assert st.active_job is not None and st.active_job["status"] == "aborted"
+    # Immediate follow-up job must succeed without '当前已有正在运行的任务' race
+    j2 = st.start_subprocess_job("collect", [sys.executable, "-c", "print('ok')"])
+    deadline = time.time() + 5.0
+    while st._proc is not None and time.time() < deadline:
+        time.sleep(0.02)
+    assert j2["kind"] == "collect"
+
+    # 3. HTTP /api/export: accepts {"config": None} BEFORE any fit, rejects {"config": ""} always,
+    #    and rejects omitted/None config AFTER a failed fit (preventing silent factory fallback!).
+    #    Also /api/download_zip handles non-ASCII Chinese folder names (RFC 5987) and excludes symlinks.
+    srv, srv_state = create_gui_server("127.0.0.1", 0, work_root=tmp_path)
+    port = srv.server_address[1]
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        # 3a. {"config": None} before any fit succeeds
+        cn_out = tmp_path / "outputs" / "右手导出_测试"
+        req_null = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/export",
+            data=json.dumps({"config": None, "out": str(cn_out), "standalone": False, "dr_num_envs": 0}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_null, timeout=15) as r_ok:
+            res_ok = json.loads(r_ok.read().decode("utf-8"))
+        assert res_ok["ok"] is True and res_ok["serial_number"]
+
+        # Place a symlink inside cn_out and verify download_zip succeeds on Chinese dir name & skips symlink!
+        if os.name != "nt":
+            (cn_out / "secret_link.txt").symlink_to(default_pretrained_json())
+        zip_req_url = f"http://127.0.0.1:{port}{res_ok['zip_url']}"
+        with urllib.request.urlopen(zip_req_url, timeout=15) as r_zip:
+            cd_hdr = r_zip.headers.get("Content-Disposition", "")
+            zip_raw = r_zip.read()
+        assert "filename*=UTF-8''" in cd_hdr
+        with zipfile.ZipFile(io.BytesIO(zip_raw), "r") as zf:
+            assert "secret_link.txt" not in set(zf.namelist())
+            assert "revo3_right_unified.xml" in set(zf.namelist())
+
+        # 3b. Empty string config ("请选择模型") is rejected (400)
+        req_empty = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/export",
+            data=json.dumps({"config": "", "out": str(tmp_path / "outputs" / "e1")}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as e_emp:
+            urllib.request.urlopen(req_empty, timeout=5)
+        assert e_emp.value.code == 400
+
+        # 3c. Simulate a failed fit -> omitted/null config MUST now return 400 instead of silently exporting factory model!
+        srv_state.last_fit = {"id": "fit_failed_1", "config_json": None, "serial_number": None}
+        req_after_fail = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/export",
+            data=json.dumps({"out": str(tmp_path / "outputs" / "e2")}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as e_fail:
+            urllib.request.urlopen(req_after_fail, timeout=5)
+        assert e_fail.value.code == 400
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    # 4. Verify index.html immediately calls renderJob on terminal SSE events before refreshState
+    html_src = (package_dir() / "gui_static" / "index.html").read_text(encoding="utf-8")
+    assert 'renderJob(job, { markSynced: false })' in html_src
+    assert "if (lastFinishedJobId === job.id) lastFinishedJobId = null;" in html_src
+

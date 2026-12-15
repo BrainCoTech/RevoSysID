@@ -11,7 +11,7 @@ on:
       release_tag:
         description: "GitHub Release tag name"
         required: true
-        default: "v1.3.3"
+        default: "v1.3.4"
         type: string
       publish_release:
         description: "Publish / update GitHub Release with Ubuntu & Windows packages"
@@ -80,7 +80,7 @@ jobs:
           python -m pip install --upgrade pip wheel
           python -m pip install pyinstaller -e ".[qt,hardware,dev]"
 
-      - name: Run full pytest suite (43 tests including 3D dual-pose Qt GUI & C kernel)
+      - name: Run full pytest suite (45 tests including 3D dual-pose Qt GUI, firmware gate & C kernel)
         shell: bash
         env:
           CI: "true"
@@ -153,9 +153,9 @@ jobs:
           2. **辨识精度、稳定性与速度全面升级**
              - 实机未见增益留出位置 RMSE：**`0.312°` (`dt=2ms`) / `0.401°` (`dt=12.5ms` 80Hz RL 步长)**，全手 21-DoF C 批量多线程拟合仅需 **`~60s`**（较初始版本提速 **`3.55×`**），Qt 3D 视口渲染提速 **`2.74×`**。
              - 内置**预编译多核原生 C 滚动加速核**（Ubuntu `unified_kernel_prebuilt.so` / Windows `unified_kernel_prebuilt.dll`），终端用户无需安装 GCC 或 Visual Studio 即享原生多核加速。
-          3. **v1.3.3 安全、鲁棒性与跨平台打包加固**
-             - **Web GUI 沙箱加固**：拦截从 `/` 或用户主目录桌面快捷方式启动时的越权路径访问，并对 `/api/collect`、`/api/fit`、`/api/export` 全路径强制实施工作区沙箱校验。
-             - **碰撞预筛 SHA-256 强校验与边界防护**：补齐内置激励计划完整 SHA-256 指纹并在采数/干跑全链路强校验；修复 `blend_s=0`、`kd_cmd=0`、`kp_cmd=0`、`slave_id=0` 及单次 `feedback.npz` 校验的边界异常；修复 Windows 系统受保护目录只读检测假阳性及 Linux `libqxcb.so` 内置 `libxcb-cursor.so.0` 搜索路径。
+          3. **v1.3.4 固件版本强门禁 (`>= 0.1.5`) 与安全加固**
+             - **固件版本准入限制**：全链路（底层驱动 `Revo3Device.connect`、PySide6 桌面端、Web 向导、CLI 采数/监控）强制要求 REVO3 控制器固件版本为 **`0.1.5` 及之后版本 (`>= 0.1.5`)**，自动拦截低版本或异常固件并在扫描时显式告警；对 `> 0.1.5` 新固件在进入 Servo 闭环前自动切换整手 `Mit` 控制模式，同时保留硬件急停 (`E-STOP`) 的无条件紧急停机能力。
+             - **安全沙箱与碰撞预筛强校验**：内置激励计划完整 SHA-256 指纹强校验、Web GUI 工作区路径沙箱与跨平台打包运行库加固。
           4. **开箱即用多仿真器资产 (`ready_to_use_assets/`)**
              - 独立预标定 MuJoCo MJCF (`ctrl[0..20]` 1:1 映射)、OpenUSD `.usda`（真 SI `N·m/deg` 驱动转换）、Isaac Lab `ArticulationCfg` 及 1024 组拉普拉斯后验域随机化参数。
 

@@ -2,7 +2,7 @@
 setlocal enabledelayedexpansion
 chcp 65001 >nul
 
-REM BrainCo REVO3-Unified-SysID v1.3.3 — Windows 10/11 一键安装脚本
+REM BrainCo REVO3-Unified-SysID v1.3.4 — Windows 10/11 一键安装脚本
 REM 用法:
 REM   install.bat                   默认安装 (含 PySide6 三维桌面界面)
 REM   install.bat --with-hardware   同时安装 BrainCo REVO3 硬件 SDK (bc-revo3-sdk)
@@ -20,11 +20,11 @@ set PIP_MIRROR=
 
 :parse_args
 if "%~1"=="" goto args_done
-if /i "%~1"=="--with-hardware" (set WITH_HW=1 & set WITH_QT=1 & shift & goto parse_args)
-if /i "%~1"=="--sim-only" (set WITH_HW=0 & set WITH_QT=0 & shift & goto parse_args)
-if /i "%~1"=="--no-qt" (set WITH_QT=0 & shift & goto parse_args)
-if /i "%~1"=="--dev" (set WITH_DEV=1 & shift & goto parse_args)
-if /i "%~1"=="--cn-mirror" (set PIP_MIRROR=-i https://pypi.tuna.tsinghua.edu.cn/simple & shift & goto parse_args)
+if /i "%~1"=="--with-hardware" (set "WITH_HW=1" & set "WITH_QT=1" & shift & goto parse_args)
+if /i "%~1"=="--sim-only" (set "WITH_HW=0" & set "WITH_QT=0" & shift & goto parse_args)
+if /i "%~1"=="--no-qt" (set "WITH_QT=0" & shift & goto parse_args)
+if /i "%~1"=="--dev" (set "WITH_DEV=1" & shift & goto parse_args)
+if /i "%~1"=="--cn-mirror" (set "PIP_MIRROR=-i https://pypi.tuna.tsinghua.edu.cn/simple" & shift & goto parse_args)
 if /i "%~1"=="-h" goto show_help
 if /i "%~1"=="--help" goto show_help
 echo [ERROR] 未知参数: %~1
@@ -36,7 +36,7 @@ exit /b 0
 :args_done
 
 echo ================================================================
-echo   BrainCo REVO3-Unified-SysID v1.3.3 - Windows 安装向导
+echo   BrainCo REVO3-Unified-SysID v1.3.4 - Windows 安装向导
 echo   目录: %CD%
 echo ================================================================
 
@@ -74,9 +74,10 @@ if errorlevel 1 (
 
 echo [3/3] 正在运行零硬件全栈自检 ^(revo3-unified demo^) ...
 .venv\Scripts\revo3-unified.exe demo
+if errorlevel 1 exit /b 1
 
 echo ================================================================
 echo   安装完成！可直接双击或命令行运行：
-echo     start_qt_gui.bat    启动 PySide6 三维灵巧手连通与双姿态工作台
+if "%WITH_QT%"=="1" echo     start_qt_gui.bat    启动 PySide6 三维灵巧手连通与双姿态工作台
 echo     start_gui.bat       启动中文 5 步浏览器引导上位机
 echo ================================================================

@@ -1,5 +1,9 @@
 {
-  "version": "1.2.1",
+  "version": "1.3.4",
+  "dataset": "revo3_right_multiregime_v2.npz",
+  "model": "revo3_right_unified.json",
+  "serial_number": "REVO3-UT2-R01",
+  "mujoco_version": "4.1.0",
   "greybox_2ms": {
     "unseen_holdout_5finger": {
       "rmse_deg": 1.018,

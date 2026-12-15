@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# BrainCo REVO3-Unified-SysID v1.3.3 — Linux 一键安装脚本 (Ubuntu 22.04 / 24.04)
+# BrainCo REVO3-Unified-SysID v1.3.4 — Linux 一键安装脚本 (Ubuntu 22.04 / 24.04)
 #
 # 用法:
 #   ./install.sh                    # 默认安装（含 PySide6 三维桌面工作台 + 仿真/离线辨识）
@@ -38,7 +38,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
 
 echo "================================================================"
-echo "  BrainCo REVO3-Unified-SysID v1.3.3 · Linux 安装向导"
+echo "  BrainCo REVO3-Unified-SysID v1.3.4 · Linux 安装向导"
 echo "  安装目录: $ROOT_DIR"
 echo "================================================================"
 
@@ -77,9 +77,10 @@ else
   EXTRAS="."
 fi
 
-PIP_INDEX_ARGS=()
+# 复用位置参数列表，兼容在 set -u 下不接受空数组展开的旧版 Bash
+set --
 if [[ "$USE_CN_MIRROR" == "1" ]]; then
-  PIP_INDEX_ARGS=("-i" "https://pypi.tuna.tsinghua.edu.cn/simple")
+  set -- -i "https://pypi.tuna.tsinghua.edu.cn/simple"
   echo "[检查] 已启用清华 PyPI 镜像加速。"
 fi
 
@@ -89,7 +90,7 @@ if command -v uv >/dev/null 2>&1; then
   rm -rf .venv
   uv venv .venv --python python3
   echo "[2/3] 正在安装依赖 ($EXTRAS) ..."
-  uv pip install --python .venv/bin/python "${PIP_INDEX_ARGS[@]}" -e "$EXTRAS"
+  uv pip install --python .venv/bin/python "$@" -e "$EXTRAS"
 else
   echo "[1/3] 正在使用 python3 ($PY_VER) 创建独立虚拟环境 .venv ..."
   rm -rf .venv
@@ -103,8 +104,8 @@ else
     exit 1
   fi
   echo "[2/3] 正在安装依赖 ($EXTRAS) ..."
-  .venv/bin/python -m pip install "${PIP_INDEX_ARGS[@]}" --upgrade pip
-  .venv/bin/pip install "${PIP_INDEX_ARGS[@]}" -e "$EXTRAS"
+  .venv/bin/python -m pip install "$@" --upgrade pip
+  .venv/bin/pip install "$@" -e "$EXTRAS"
 fi
 
 echo ""
@@ -124,7 +125,9 @@ echo ""
 echo "================================================================"
 echo "  安装完成！后续常用命令："
 echo "    source .venv/bin/activate"
+if [[ "$WITH_QT" == "1" ]]; then
 echo "    ./start_qt_gui.sh                    # 启动 PySide6 原生桌面三维连通与双姿态工作台"
+fi
 echo "    ./start_gui.sh                       # 启动中文 5 步浏览器引导上位机"
 echo "    python examples/01_mujoco_quickstart.py   # 运行 MuJoCo 快速示例"
 echo "    revo3-unified --help                 # 查看全部命令行工具"

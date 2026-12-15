@@ -59,7 +59,12 @@ from .constants import (
     sdk_to_policy_indices,
 )
 from .data import ensure_disjoint_holdout_splits, is_bundled_npz_dataset, load_npz_dataset
-from .device import JOINT_NAMES as SDK_SHORT_NAMES, Revo3Device, list_serial_ports
+from .device import (
+    JOINT_NAMES as SDK_SHORT_NAMES,
+    MIN_FIRMWARE_VERSION_STR,
+    Revo3Device,
+    list_serial_ports,
+)
 from .dynamics import UnifiedConfig, UnifiedRevo3Model
 from .gui_server import GuiAppState, _run_hw_worker, _sdk_available
 from .isaaclab_actuator import Revo3UnifiedBatchedActuatorCore
@@ -485,7 +490,13 @@ class HardwareSessionWorker(QThread):
                         ctrl = None
                     if dev is None:
                         p = self._conn_params
-                        dev = Revo3Device(port=p["port"], slave_id=p["slave_id"], serial=p["serial"], legacy_mit="auto")
+                        dev = Revo3Device(
+                            port=p["port"],
+                            slave_id=p["slave_id"],
+                            serial=p["serial"],
+                            legacy_mit="auto",
+                            allow_unsupported_firmware=True,
+                        )
                         await dev.connect()
                     await dev.latch_software_stop()
                     cached_health = await dev.health(include_config=True)
@@ -537,8 +548,10 @@ class HardwareSessionWorker(QThread):
                     self.log_msg.emit("ok", f"已连接只读实时监控：{label} | software_stop={stop_flag}")
                 except Exception as exc:
                     await _close_all()
-                    self.status_changed.emit("error", "连接失败")
-                    self.log_msg.emit("error", f"连接 REVO3 失败：{exc}")
+                    err_s = str(exc)
+                    badge_msg = f"固件受限 (<{MIN_FIRMWARE_VERSION_STR})" if "Unsupported REVO3 firmware" in err_s else "连接失败"
+                    self.status_changed.emit("error", badge_msg)
+                    self.log_msg.emit("error", f"连接 REVO3 失败：{err_s}")
                 continue
 
             if cmd == "recover":
@@ -604,8 +617,10 @@ class HardwareSessionWorker(QThread):
                     self.log_msg.emit("warn", f"[真机闭环已启动] {info.get('serial')} @ 50Hz MIT 阻抗模式 (Kp={kp_v}, Kd={kd_v})")
                 except Exception as exc:
                     await _close_all()
-                    self.status_changed.emit("error", "闭环启动失败")
-                    self.log_msg.emit("error", f"启动真机闭环控制失败：{exc}")
+                    err_s = str(exc)
+                    badge_msg = f"固件受限 (<{MIN_FIRMWARE_VERSION_STR})" if "Unsupported REVO3 firmware" in err_s else "闭环启动失败"
+                    self.status_changed.emit("error", badge_msg)
+                    self.log_msg.emit("error", f"启动真机闭环控制失败：{err_s}")
                 continue
 
             if cmd == "stop_live":
@@ -879,7 +894,8 @@ class Revo3QtMainWindow(QMainWindow):
         self.btn_disconnect.clicked.connect(self._on_disconnect_clicked)
         tb_lay.addWidget(self.btn_disconnect)
 
-        self.lbl_status_badge = QLabel("● 未连接")
+        self.lbl_status_badge = QLabel(f"● 未连接 (要求固件 ≥ {MIN_FIRMWARE_VERSION_STR})")
+        self.lbl_status_badge.setToolTip(f"仅支持控制器固件版本 >= {MIN_FIRMWARE_VERSION_STR} 的 REVO3 灵巧手")
         self.lbl_status_badge.setStyleSheet(
             "background-color: #1e293b; color: #94a3b8; padding: 4px 10px; border-radius: 5px; font-weight: bold;"
         )
@@ -1465,14 +1481,41 @@ class Revo3QtMainWindow(QMainWindow):
         if not devs:
             self._append_log("warn", "未发现 REVO3 灵巧手，请检查 24V 电源、USB-RS485 线缆及串口号。")
             return
-        d0 = devs[0]
-        if d0.get("port"):
-            self._refresh_serial_ports(select_port=str(d0["port"]))
-        if d0.get("slave_id"):
-            self.spn_slave.setValue(int(d0["slave_id"]))
-        if d0.get("serial"):
-            self.edt_serial.setText(str(d0["serial"]))
-        self._append_log("ok", f"扫描发现 {len(devs)} 台设备：{d0.get('serial')} ({d0.get('port')}, fw={d0.get('firmware')})")
+        supported = [d for d in devs if d.get("firmware_supported", True)]
+        unsupported = [d for d in devs if d.get("firmware_supported") is False]
+        for ud in unsupported:
+            min_fw = ud.get("min_firmware") or MIN_FIRMWARE_VERSION_STR
+            self._append_log(
+                "error",
+                f"固件版本受限：检测到设备 {ud.get('serial')} ({ud.get('port')}) 固件为 {ud.get('firmware')!r}，"
+                f"要求固件版本 >= {min_fw}，已禁止连接与控制，请先升级灵巧手固件！",
+            )
+        if supported:
+            d0 = supported[0]
+            if d0.get("port"):
+                self._refresh_serial_ports(select_port=str(d0["port"]))
+            if d0.get("slave_id"):
+                self.spn_slave.setValue(int(d0["slave_id"]))
+            if d0.get("serial"):
+                self.edt_serial.setText(str(d0["serial"]))
+            self._append_log(
+                "ok",
+                f"扫描发现 {len(supported)} 台符合固件要求 (>={MIN_FIRMWARE_VERSION_STR}) 的设备："
+                f"{d0.get('serial')} ({d0.get('port')}, fw={d0.get('firmware')})",
+            )
+        if unsupported:
+            bad_lines = "\n".join(
+                f"• {u.get('serial') or '未知序列号'} ({u.get('port')}) — 当前固件: {u.get('firmware') or '未知'} (要求 >= {u.get('min_firmware') or MIN_FIRMWARE_VERSION_STR})"
+                for u in unsupported
+            )
+            if not supported:
+                self._on_hw_status_changed("error", f"固件受限 (<{MIN_FIRMWARE_VERSION_STR})")
+            QMessageBox.warning(
+                self,
+                "灵巧手固件版本受限",
+                f"当前软件限制 REVO3 控制器固件版本必须为 {MIN_FIRMWARE_VERSION_STR} 及之后版本：\n\n"
+                f"{bad_lines}\n\n请先升级灵巧手固件后再连接。",
+            )
 
     def _on_connect_clicked(self) -> None:
         sdk_ok, _ = _sdk_available()
@@ -1826,10 +1869,11 @@ class Revo3QtMainWindow(QMainWindow):
         )
 
         def _on_fit_done(_job: dict) -> dict:
-            self.backend_state.last_fit_out = str(out_dir)
-            self.backend_state.last_export_out = str(out_dir)
-            cfg_p = out_dir / "revo3_right_unified.json"
-            return dict(out_dir=str(out_dir), config_json=str(cfg_p) if cfg_p.is_file() else "")
+            cfg_p = (out_dir / "revo3_right_unified.json").resolve()
+            if not cfg_p.is_file():
+                raise ValueError("未找到本次辨识的模型文件，请检查输出目录。")
+            cfg = UnifiedConfig.load(cfg_p)
+            return dict(out_dir=str(out_dir), config_json=str(cfg_p), serial_number=cfg.serial_number)
 
         try:
             self.backend_state.start_subprocess_job(

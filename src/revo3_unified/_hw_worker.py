@@ -70,7 +70,13 @@ async def _do_status(port: str | None, slave_id: int, serial: str | None) -> dic
 
 
 async def _do_estop(port: str | None, slave_id: int, serial: str | None) -> dict:
-    dev = Revo3Device(port=port, slave_id=slave_id, serial=serial, legacy_mit="auto")
+    dev = Revo3Device(
+        port=port,
+        slave_id=slave_id,
+        serial=serial,
+        legacy_mit="auto",
+        allow_unsupported_firmware=True,
+    )
     await dev.connect()
     try:
         await dev.latch_software_stop()

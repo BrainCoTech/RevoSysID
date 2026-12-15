@@ -265,6 +265,7 @@
     border: 1px solid transparent;
   }
   .banner.info { background: var(--accent-soft); border-color: #bfdbfe; color: #1e3a8a; }
+  .banner code { overflow-wrap: anywhere; }
   .banner.ok { background: var(--ok-bg); border-color: #86efac; color: #14532d; }
   .banner.warn { background: var(--warn-bg); border-color: #fcd34d; color: #78350f; }
   .banner.err { background: var(--danger-bg); border-color: #fca5a5; color: #7f1d1d; }
@@ -434,7 +435,7 @@
   <div class="brand">
     <div class="brand-mark">R3</div>
     <div>
-      <div class="brand-title">REVO3-Unified-SysID v1.3.3 引导上位机</div>
+      <div class="brand-title">REVO3-Unified-SysID v1.3.4 引导上位机</div>
       <div class="brand-sub">BrainCo REVO3 Ultra21 · 21 自由度电-机融合辨识 · MuJoCo / Isaac Lab 真 SI 资产与后验 DR 导出</div>
     </div>
   </div>
@@ -495,7 +496,7 @@
 
       <div id="demo-banner" class="banner info">
         💡 <b>两条使用路径：</b>
-        ① <b>只想直接用仿真资产</b>：点右上角「直接导出预辨识资产」，即可一键生成并下载 v1.3.3 独立 MuJoCo + Isaac Lab + 后验 DR 资产包（实机未见增益留出 <code>0.312°</code> / 80 Hz <code>0.401°</code> · 基准集 <code>1.018°</code>）；
+        ① <b>只想直接用仿真资产</b>：点右上角「直接导出预辨识资产」，即可一键生成并下载 v1.3.4 独立 MuJoCo + Isaac Lab + 后验 DR 资产包（实机未见增益留出 <code>0.312°</code> / 80 Hz <code>0.401°</code> · 基准集 <code>1.018°</code>）；
         ② <b>想标定自己手里的 REVO3</b>：点击「下一步：连接与体检」，按向导完成 50 Hz 安全采数、三阶段辨识与资产导出。
       </div>
 
@@ -524,8 +525,8 @@
     <div class="card">
       <div class="card-head">
         <div>
-          <h2 class="card-title">Step 2 · 连接 REVO3 灵巧手与 21 关节健康体检（纯只读）</h2>
-          <p class="card-sub">本步骤不会驱动任何电机。请先确认 REVO3 稳固固定并已连接 RS-485 串口，然后扫描并读取实时状态。</p>
+          <h2 class="card-title">Step 2 · 连接 REVO3 灵巧手与 21 关节健康体检（纯只读 · 要求固件 ≥ 0.1.5）</h2>
+          <p class="card-sub">本步骤不会驱动任何电机（仅支持控制器固件版本 0.1.5 及之后的灵巧手）。请先确认 REVO3 稳固固定并已连接 RS-485 串口，然后扫描并读取实时状态。</p>
         </div>
         <div class="btn-row">
           <button class="btn primary" id="btn-scan" onclick="runScan()">🔍 扫描 RS-485 设备</button>
@@ -638,7 +639,7 @@
     <div class="card">
       <div class="card-head">
         <div>
-          <h2 class="card-title">Step 4 · 一键全手 21 关节融合辨识（v1.3.3 三阶段并行混合引擎）</h2>
+          <h2 class="card-title">Step 4 · 一键全手 21 关节融合辨识（v1.3.4 三阶段并行混合引擎）</h2>
           <p class="card-sub">自动依次执行：Stage A 双相位电学环 → Stage B1 真 SI 逆动力学初值 → Stage B2 串联链 CMA-ES + 耦合高斯牛顿与拉普拉斯 DR → Stage C 门控残差与双引擎资产导出。</p>
         </div>
         <div class="btn-row">
@@ -709,18 +710,19 @@
       <div class="card-head">
         <div>
           <h2 class="card-title">Step 5 · 导出与下载 MuJoCo + Isaac Lab + 后验 DR 资产</h2>
-          <p class="card-sub">可选用刚刚辨识的新模型，或直接使用内置 <code>v1.3.3</code> 预辨识右手模型（实机留出 <code>0.312°</code> / 80 Hz <code>0.401°</code> · 基准集 <code>1.018°</code>），一键打包下载。</p>
+          <p class="card-sub">辨识成功后自动选中本次结果；也可手动选择内置 <code>v1.3.4</code> 出厂右手模型（实机留出 <code>0.312°</code> / 80 Hz <code>0.401°</code> · 基准集 <code>1.018°</code>），请核对下方模型路径后一键打包下载。</p>
         </div>
         <div class="btn-row">
-          <button class="btn primary" id="btn-export" onclick="runExport()">📦 生成 MuJoCo + Isaac Lab 资产</button>
+          <button class="btn primary" id="btn-export" disabled onclick="runExport()">📦 生成 MuJoCo + Isaac Lab 资产</button>
           <a id="btn-zip" class="btn success" href="#" style="text-decoration:none;display:none;">⬇ 一键下载 .ZIP 压缩包</a>
         </div>
       </div>
 
       <div class="grid-2" style="margin-bottom: 12px;">
         <div class="field">
-          <label>选择辨识参数模型 (JSON)</label>
-          <select id="sel-model"></select>
+          <label for="sel-model">选择辨识参数模型 (JSON)</label>
+          <select id="sel-model" onchange="showSelectedModel()"></select>
+          <small id="model-path" aria-live="polite" style="overflow-wrap:anywhere;color:var(--muted)"></small>
         </div>
         <div class="field">
           <label>导出输出目录</label>
@@ -804,6 +806,11 @@ const FINGER_GROUPS = [
 ];
 
 let appState = null;
+let stateRequest = 0;
+let selectedFitId = null;
+let lastFinishedJobId = null;
+let exportInProgress = false;
+let fitInProgress = false;
 let collectMode = "full";
 let pollTimer = null;
 
@@ -859,9 +866,41 @@ async function apiPost(url, body = {}) {
   return data;
 }
 
+function clearExport() {
+  const zip = document.getElementById("btn-zip");
+  zip.style.display = "none";
+  zip.removeAttribute("href");
+  document.getElementById("export-result-box").style.display = "none";
+}
+
+function showSelectedModel() {
+  const path = document.getElementById("sel-model").value;
+  document.getElementById("model-path").textContent = path || "请选择可用的模型文件";
+  document.getElementById("btn-export").disabled = !path || exportInProgress || fitInProgress;
+  clearExport();
+}
+
+function updateModels(state) {
+  const select = document.getElementById("sel-model");
+  const previous = select.value;
+  const firstLoad = select.options.length === 0;
+  const fit = state.last_fit;
+  const newFit = fit && fit.id !== selectedFitId;
+  const target = newFit ? (fit.config_json || "") : (firstLoad ? state.pretrained_json : previous);
+  select.replaceChildren(new Option("请选择模型", ""));
+  for (const model of (state.models || [])) select.add(new Option(model.label, model.path));
+  select.value = target;
+  if (!select.value) select.value = "";
+  if (newFit) selectedFitId = fit.id;
+  if (newFit || firstLoad || previous !== select.value) showSelectedModel();
+}
+
 async function refreshState() {
+  const request = ++stateRequest;
   const res = await fetch("/api/state");
-  appState = await res.json();
+  const snapshot = await res.json();
+  if (request !== stateRequest) return;
+  appState = snapshot;
 
   // Header pills & Step 1 boxes
   const sdkOk = appState.sdk_available;
@@ -891,22 +930,7 @@ async function refreshState() {
     document.getElementById("inp-fit-dataset").value = appState.last_dataset;
   }
 
-  // Populate models dropdown
-  const mSel = document.getElementById("sel-model");
-  const prevModel = mSel.value;
-  mSel.innerHTML = "";
-  (appState.models || []).forEach(m => {
-    const opt = document.createElement("option");
-    opt.value = m.path;
-    opt.textContent = m.label;
-    mSel.appendChild(opt);
-  });
-  if (prevModel && [...mSel.options].some(o => o.value === prevModel)) {
-    mSel.value = prevModel;
-  } else if (appState.last_fit_out) {
-    const newest = [...mSel.options].find(o => o.value.includes(appState.last_fit_out));
-    if (newest) mSel.value = newest.value;
-  }
+  updateModels(appState);
 
   if (appState.selected_device) {
     if (appState.selected_device.port && !document.getElementById("inp-port").value) {
@@ -916,7 +940,7 @@ async function refreshState() {
       document.getElementById("inp-serial").value = appState.selected_device.serial;
     }
   }
-  if (appState.active_job) handleJobEvent(appState.active_job);
+  if (appState.active_job) renderJob(appState.active_job);
   if (appState.last_status) renderStatus(appState.last_status);
 }
 
@@ -1006,12 +1030,24 @@ async function runScan() {
     if (!data.devices.length) {
       box.innerHTML = '<div class="banner warn">未扫描到 REVO3 灵巧手，请检查 24V 供电、RS-485 接线以及串口号（Linux <code>/dev/ttyUSB*</code> / Windows <code>COM*</code>）。</div>';
     } else {
-      const d = data.devices[0];
-      document.getElementById("inp-port").value = d.port || "";
-      document.getElementById("inp-slave").value = d.slave_id || 127;
-      document.getElementById("inp-serial").value = d.serial || "";
-      box.innerHTML = `<div class="banner ok">✅ 已发现 REVO3 设备：<b>${escapeHtml(d.serial)}</b> | 串口 <code>${escapeHtml(d.port)}</code> | ID=${d.slave_id} | 固件 <code>${escapeHtml(d.firmware)}</code> (${escapeHtml(d.side)})</div>`;
-      await runStatus();
+      const supported = data.devices.filter(x => x.firmware_supported !== false);
+      const unsupported = data.devices.filter(x => x.firmware_supported === false);
+      let banners = "";
+      unsupported.forEach(u => {
+        const minFw = u.min_firmware || "0.1.5";
+        banners += `<div class="banner err">❌ 固件版本受限：检测到设备 <b>${escapeHtml(u.serial || "未知")}</b>（串口 <code>${escapeHtml(u.port || "")}</code>）固件为 <code>${escapeHtml(u.firmware || "未知")}</code>，低于最低要求 <code>&gt;= ${escapeHtml(minFw)}</code>，请先升级灵巧手固件！</div>`;
+      });
+      if (supported.length) {
+        const d = supported[0];
+        document.getElementById("inp-port").value = d.port || "";
+        document.getElementById("inp-slave").value = d.slave_id || 127;
+        document.getElementById("inp-serial").value = d.serial || "";
+        banners = `<div class="banner ok">✅ 已发现 REVO3 设备：<b>${escapeHtml(d.serial)}</b> | 串口 <code>${escapeHtml(d.port)}</code> | ID=${d.slave_id} | 固件 <code>${escapeHtml(d.firmware)}</code> (&gt;= ${escapeHtml(d.min_firmware || "0.1.5")}, ${escapeHtml(d.side)})</div>` + banners;
+        box.innerHTML = banners;
+        await runStatus();
+      } else {
+        box.innerHTML = banners;
+      }
     }
   } catch (err) {
     document.getElementById("scan-result").innerHTML = `<div class="banner err">扫描失败：${escapeHtml(err.message)}</div>`;
@@ -1150,7 +1186,7 @@ async function runFit() {
     return;
   }
   try {
-    await apiPost("/api/fit", {
+    const response = await apiPost("/api/fit", {
       dataset,
       out: document.getElementById("inp-fit-out").value.trim() || null,
       cma_gens: numOrDefault("inp-cma-gens", 12),
@@ -1159,8 +1195,7 @@ async function runFit() {
       kd_cmd: numOrDefault("inp-fit-kd", 0.2),
       standalone: document.getElementById("chk-fit-standalone").checked,
     });
-    document.getElementById("fit-progress-wrap").style.display = "block";
-    document.getElementById("btn-stop-fit").style.display = "inline-flex";
+    handleJobEvent(response.job);
   } catch (err) {
     alert("启动辨识失败：" + err.message);
   }
@@ -1169,6 +1204,12 @@ async function runFit() {
 /* ---------- Step 5: Export ---------- */
 async function runExport() {
   const btn = document.getElementById("btn-export");
+  const select = document.getElementById("sel-model");
+  const config = select.value;
+  if (!config || fitInProgress || exportInProgress) return;
+  clearExport();
+  exportInProgress = true;
+  select.disabled = true;
   btn.disabled = true;
   btn.textContent = "导出中...";
   try {
@@ -1178,7 +1219,7 @@ async function runExport() {
     const standalone = document.getElementById("chk-exp-standalone").checked;
     const dr_num_envs = numOrDefault("inp-exp-dr", 0);
     const data = await apiPost("/api/export", {
-      config: document.getElementById("sel-model").value || null,
+      config,
       out: document.getElementById("inp-exp-out").value.trim() || null,
       kp_cmd: kp,
       kd_cmd: kd,
@@ -1186,9 +1227,11 @@ async function runExport() {
       standalone,
       dr_num_envs,
     });
+    if (select.value !== config || fitInProgress) return;
     document.getElementById("export-result-box").style.display = "block";
     document.getElementById("export-banner").innerHTML =
-      `✅ <b>MuJoCo + Isaac Lab + 后验 DR 资产导出完成！</b> 目录：<code>${escapeHtml(data.out_dir)}</code>` +
+      `✅ <b>导出完成</b>　设备序列号 <code>${escapeHtml(data.serial_number || "")}</code><br>` +
+      `模型文件 <code>${escapeHtml(data.config_json || config)}</code><br>导出目录 <code>${escapeHtml(data.out_dir)}</code>` +
       (standalone ? "（Standalone 独立包：已自动拷贝全部 meshes / textures / revo3_right.usd）" : "");
     const list = document.getElementById("export-file-list");
     list.innerHTML = "";
@@ -1220,14 +1263,35 @@ robot_cfg = make_revo3_delayed_pd_cfg(kp_cmd=${kp}, kd_cmd=${kd}, sim_dt=${sim_d
   } catch (err) {
     alert("导出失败：" + err.message);
   } finally {
-    btn.disabled = false;
+    exportInProgress = false;
+    select.disabled = false;
+    btn.disabled = !select.value || fitInProgress;
     btn.textContent = "📦 生成 MuJoCo + Isaac Lab 资产";
   }
 }
 
 /* ---------- Job & E-STOP ---------- */
 function handleJobEvent(job) {
+  if (job.status === "running") {
+    renderJob(job);
+    return;
+  }
+  const alreadySynced = Boolean(job.id && job.id === lastFinishedJobId);
+  renderJob(job, { markSynced: false });
+  if (alreadySynced) return;
+  lastFinishedJobId = job.id;
+  refreshState().catch(err => {
+    if (lastFinishedJobId === job.id) lastFinishedJobId = null;
+    appendLog({ level: "error", text: "刷新任务结果失败，请重新打开当前步骤：" + err.message });
+  });
+}
+
+function renderJob(job, opts = {}) {
   const running = job.status === "running";
+  if (!running && opts.markSynced !== false) lastFinishedJobId = job.id;
+  fitInProgress = job.kind === "fit" && running;
+  document.getElementById("btn-export").disabled =
+    fitInProgress || exportInProgress || !document.getElementById("sel-model").value;
   document.getElementById("dot-job").className = "dot " + (running ? "warn" : (job.status === "succeeded" ? "ok" : "err"));
   document.getElementById("txt-job").textContent = running ? `${job.kind}: ${job.progress}%` : `${job.kind}: ${job.status}`;
 
@@ -1253,11 +1317,12 @@ function handleJobEvent(job) {
         b.className = "banner err";
         b.textContent = `❌ 采数未完成（${job.stage || job.status}），请查看下方实时日志控制台获取详细原因。`;
       }
-      refreshState();
     }
   }
 
   if (job.kind === "fit") {
+    if (running) clearExport();
+    if (job.status !== "succeeded") document.getElementById("fit-result-box").style.display = "none";
     document.getElementById("fit-progress-wrap").style.display = "block";
     document.getElementById("fit-stage").textContent = job.stage || "";
     document.getElementById("fit-pct").textContent = `${job.progress}%`;
@@ -1278,7 +1343,6 @@ function handleJobEvent(job) {
       } else if (job.status !== "succeeded") {
         document.getElementById("fit-stage").textContent = `❌ 辨识未完成（${job.stage || job.status}），请查看下方实时日志控制台`;
       }
-      refreshState();
     }
   }
 }
@@ -1317,14 +1381,18 @@ function copyCode(id) {
 
 /* ---------- SSE Bootstrap ---------- */
 function connectSSE() {
+  let reconnecting = false;
   const es = new EventSource("/api/stream");
   es.onopen = () => {
+    if (reconnecting) refreshState();
+    reconnecting = false;
     document.getElementById("console-hint").textContent = "已连接本地上位机服务";
     document.getElementById("console-hint").style.color = "#4ade80";
   };
   es.addEventListener("log", ev => appendLog(JSON.parse(ev.data)));
   es.addEventListener("job", ev => handleJobEvent(JSON.parse(ev.data)));
   es.onerror = () => {
+    reconnecting = true;
     document.getElementById("console-hint").textContent = "⚠️ 本地服务连接中断，正在重连...（请确认终端 revo3-unified gui 仍在运行）";
     document.getElementById("console-hint").style.color = "#fbbf24";
   };

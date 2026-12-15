@@ -9,7 +9,7 @@ if exist "%~dp0bin\RevoSysID-Qt.exe" (
 )
 
 if not exist ".venv\Scripts\revo3-unified.exe" (
-    echo [ERROR] 尚未安装运行环境，请先运行: install.bat --with-hardware
+    echo [ERROR] 尚未安装运行环境，请先运行: install.bat --sim-only
     pause
     exit /b 1
 )

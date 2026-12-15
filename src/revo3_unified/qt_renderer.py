@@ -29,6 +29,16 @@ def ensure_mujoco_gl_env(*, warn_missing_xcb: bool = False) -> None:
                     for rel in (".", "PySide6/Qt/lib")
                 )
             )
+            if not bundled_xcb:
+                try:
+                    import importlib.util
+
+                    spec = importlib.util.find_spec("PySide6")
+                    if spec and spec.origin:
+                        qt_lib = Path(spec.origin).resolve().parent / "Qt" / "lib" / "libxcb-cursor.so.0"
+                        bundled_xcb = qt_lib.is_file()
+                except Exception:
+                    pass
             if not bundled_xcb and ctypes.util.find_library("xcb-cursor") is None:
                 if os.environ.get("WAYLAND_DISPLAY"):
                     os.environ["QT_QPA_PLATFORM"] = "wayland"

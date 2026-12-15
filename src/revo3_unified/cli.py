@@ -1,4 +1,4 @@
-"""Command-line interface for `revo3-unified` (BrainCo REVO3 Ultra21 Unified SysID v1.2.0).
+"""Command-line interface for `revo3-unified` (BrainCo REVO3 Ultra21 Unified SysID).
 
 Subcommands:
   revo3-unified demo       Zero-hardware verification (C kernel vs Python, IMPLICITFAST, Isaac Lab core, PosteriorDR)
@@ -89,10 +89,18 @@ def _cmd_demo(args: argparse.Namespace) -> int:
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
-    from .device import discover
+    import sys
+    from .device import MIN_FIRMWARE_VERSION_STR, discover
 
     devs = asyncio.run(discover(port=args.port, slave_id=args.slave_id))
     print(json.dumps({"devices": devs}, indent=2, ensure_ascii=False))
+    for d in devs:
+        if d.get("firmware_supported") is False:
+            print(
+                f"[WARN] REVO3 {d.get('serial')} ({d.get('port')}) firmware {d.get('firmware')!r} "
+                f"is below required >= {MIN_FIRMWARE_VERSION_STR}; please upgrade firmware.",
+                file=sys.stderr,
+            )
     return 0
 
 
@@ -347,15 +355,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_fit.set_defaults(func=_cmd_fit)
 
     p_ev = sub.add_parser("eval", help="Evaluate an identified Unified JSON config across unseen holdout & OOD splits")
-    p_ev.add_argument("--config", default=None)
-    p_ev.add_argument("--dataset", default=None)
+    p_ev.add_argument("--config", default=None, help="Path to fitted JSON (defaults to the bundled factory model)")
+    p_ev.add_argument("--dataset", default=None, help="Capture directory or dataset file (defaults to the bundled reference dataset)")
     p_ev.add_argument("--xml", default=None)
     p_ev.add_argument("--dts", type=float, nargs="+", default=[0.002, 0.0125])
     p_ev.add_argument("--compare-native-xml", action="store_true", help="Also evaluate standalone exported MuJoCo XML via vanilla mj_step")
     p_ev.set_defaults(func=_cmd_eval)
 
     p_ex = sub.add_parser("export", help="Export MuJoCo XML + OpenUSD `.usda` + Isaac Lab SI Cfg bundle")
-    p_ex.add_argument("--config", default=None)
+    p_ex.add_argument("--config", default=None, help="Path to fitted JSON (defaults to the bundled factory model)")
     p_ex.add_argument("--out", required=True)
     p_ex.add_argument("--xml", default=None)
     p_ex.add_argument("--usd", default=None)
@@ -367,7 +375,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ex.set_defaults(func=_cmd_export)
 
     p_dr = sub.add_parser("sample-dr", help="Sample correlated Laplace Posterior DR environments")
-    p_dr.add_argument("--config", default=None)
+    p_dr.add_argument("--config", default=None, help="Path to fitted JSON (defaults to the bundled factory model)")
     p_dr.add_argument("--num-envs", type=int, default=64)
     p_dr.add_argument("--sigma-scale", type=float, default=1.0)
     p_dr.add_argument("--seed", type=int, default=42)

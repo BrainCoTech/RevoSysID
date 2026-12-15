@@ -23,6 +23,13 @@ from .constants import (
     motor_family_kt_prior,
 )
 from .data import is_bundled_npz_dataset, load_combined_datasets
+from .device import (
+    MIN_FIRMWARE_VERSION,
+    MIN_FIRMWARE_VERSION_STR,
+    is_firmware_supported,
+    parse_firmware_version,
+    validate_firmware_version,
+)
 from .dynamics import UnifiedConfig, UnifiedJointParams, UnifiedPosteriorDR, UnifiedRevo3Model, zoh_interval_average
 from .exporter import (
     compute_isaaclab_si_params,
@@ -46,7 +53,7 @@ from .paths import (
     repo_root,
 )
 
-__version__ = "1.3.3"
+__version__ = "1.3.4"
 
 __all__ = [
     "DEFAULT_GRAVITY",
@@ -54,6 +61,8 @@ __all__ = [
     "FINGER_JOINTS",
     "FINGER_ORDER",
     "HW_LIMITS_DEG",
+    "MIN_FIRMWARE_VERSION",
+    "MIN_FIRMWARE_VERSION_STR",
     "MOTOR_FAMILY_KT_PRIOR",
     "POLICY_JOINT_NAMES",
     "SDK_JOINT_NAMES",
@@ -80,10 +89,13 @@ __all__ = [
     "export_isaaclab_usda",
     "export_mujoco_xml",
     "fit_unified_21dof",
+    "is_firmware_supported",
     "joint_ctrl_to_xml_ctrl",
     "load_combined_datasets",
     "motor_family_kt_prior",
+    "parse_firmware_version",
     "repo_root",
     "run_fit_pipeline",
+    "validate_firmware_version",
     "zoh_interval_average",
 ]

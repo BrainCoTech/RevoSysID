@@ -26,6 +26,12 @@ JOINT_NAMES = tuple(
 DOF = len(JOINT_NAMES)
 FEEDBACK_TOLERANCE_RAD = np.deg2rad(1.5)
 MIN_SDK_VERSION = (2, 3, 2)
+MIN_FIRMWARE_VERSION = (0, 1, 5)
+MIN_FIRMWARE_VERSION_STR = "0.1.5"
+_FW_SEMVER_RE = re.compile(
+    r"^\s*[vV]?(\d+)\.(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-_]([A-Za-z0-9._-]+))?(?:\+[A-Za-z0-9._-]+)?\s*$"
+)
+_PRERELEASE_PREFIXES = ("alpha", "beta", "rc", "pre", "dev")
 
 
 def _parse_version(ver: str) -> tuple[int, ...]:
@@ -35,6 +41,55 @@ def _parse_version(ver: str) -> tuple[int, ...]:
         if num:
             parts.append(int(num))
     return tuple(parts)
+
+
+def parse_firmware_version(ver: str | None) -> tuple[int, int, int, int] | None:
+    """Parse a REVO3 controller firmware string (e.g. ``'0.1.5'``, ``'v0.2.0'``) into ``(major, minor, patch, build)``.
+
+    Returns ``None`` for missing, empty, or malformed version strings, and marks pre-release
+    tags on ``0.1.5`` (such as ``0.1.5-rc1`` or ``0.1.5-beta``) as below ``(0, 1, 5, 0)``.
+    """
+    if not isinstance(ver, str):
+        return None
+    raw = ver.strip()
+    if not raw:
+        return None
+    m = _FW_SEMVER_RE.match(raw)
+    if m is None:
+        return None
+    tup = (
+        int(m.group(1)),
+        int(m.group(2)),
+        int(m.group(3) or 0),
+        int(m.group(4) or 0),
+    )
+    prerelease = (m.group(5) or "").strip().lower()
+    if tup == (0, 1, 5, 0) and prerelease and prerelease.startswith(_PRERELEASE_PREFIXES):
+        return (0, 1, 4, 9999)
+    return tup
+
+
+def is_firmware_supported(ver: str | None) -> bool:
+    """Return ``True`` iff ``ver`` is a valid REVO3 firmware version ``>= 0.1.5``."""
+    parsed = parse_firmware_version(ver)
+    return parsed is not None and parsed >= (0, 1, 5, 0)
+
+
+def is_firmware_015(ver: str | None) -> bool:
+    """Return ``True`` iff ``ver`` is supported and belongs to the ``0.1.5`` firmware release."""
+    return parse_firmware_version(ver) == (0, 1, 5, 0)
+
+
+def validate_firmware_version(ver: str | None) -> tuple[int, int, int, int]:
+    """Enforce ``REVO3 controller firmware >= 0.1.5``; raise ``RuntimeError`` otherwise."""
+    parsed = parse_firmware_version(ver)
+    if parsed is None or parsed < (0, 1, 5, 0):
+        shown = ver if (isinstance(ver, str) and ver.strip()) else "unknown"
+        raise RuntimeError(
+            f"Unsupported REVO3 firmware {shown!r}: requires firmware >= {MIN_FIRMWARE_VERSION_STR} "
+            f"(灵巧手固件版本需为 {MIN_FIRMWARE_VERSION_STR} 及之后版本，请先升级固件)"
+        )
+    return parsed
 
 
 def _sdk():
@@ -238,7 +293,9 @@ async def discover(port=None, slave_id=None):
         try:
             devices = await asyncio.wait_for(manager.discover(scan_all=True, **options), 60)
             return [dict(port=d.port_name, slave_id=d.slave_id, serial=d.serial_number,
-                         side=_label(d.hand_side), model=_label(d.model), firmware=d.firmware_version)
+                         side=_label(d.hand_side), model=_label(d.model), firmware=d.firmware_version,
+                         firmware_supported=is_firmware_supported(d.firmware_version),
+                         min_firmware=MIN_FIRMWARE_VERSION_STR)
                     for d in devices]
         finally:
             await asyncio.wait_for(manager.close(), 3)
@@ -250,12 +307,23 @@ async def discover(port=None, slave_id=None):
 class Revo3Device:
     """An async, single-owner device connection. connect/read/health are read-only."""
 
-    def __init__(self, port=None, slave_id=127, serial=None, legacy_mit: bool | str = "auto"):
+    def __init__(
+        self,
+        port=None,
+        slave_id=127,
+        serial=None,
+        legacy_mit: bool | str = "auto",
+        *,
+        allow_unsupported_firmware: bool = False,
+        auto_select_mit: bool = True,
+    ):
         self.port, self.slave_id, self.serial = port, slave_id, serial
         if legacy_mit != "auto" and not isinstance(legacy_mit, bool):
             raise ValueError("legacy_mit must be True, False, or 'auto'")
         self._legacy_mit_cfg = legacy_mit
         self.legacy_mit = bool(legacy_mit) if isinstance(legacy_mit, bool) else False
+        self._allow_unsupported_firmware = bool(allow_unsupported_firmware)
+        self._auto_select_mit = bool(auto_select_mit)
         self.manager = self.hand = self._session = None
         self._lock_fh = None
         self._mode = None
@@ -297,12 +365,22 @@ class Revo3Device:
                 raise RuntimeError("REVO3 serial changed between discovery and connection")
             if layout is None or (layout.layout_id, layout.version, layout.joint_count) != ("Revo3Ultra21", 1, DOF):
                 raise RuntimeError("Expected the Revo3Ultra21 v1 joint layout")
+            fw_info = getattr(self.hand, "firmware_info", None)
+            fw_ver = getattr(fw_info, "controller_firmware_version", None)
+            if fw_ver is None and hasattr(self.hand, "refresh_firmware_info"):
+                fw_info = await asyncio.wait_for(self.hand.refresh_firmware_info(), 2)
+                fw_ver = getattr(fw_info, "controller_firmware_version", None)
+            if fw_ver is None:
+                fw_ver = getattr(endpoint, "firmware_version", None)
+            if not self._allow_unsupported_firmware:
+                validate_firmware_version(fw_ver)
             self.info = dict(serial=info.serial_number, port=endpoint.port_name, slave_id=endpoint.slave_id,
                              side=_label(info.hand_side), model=_label(info.model), product_code=info.product_code,
-                             firmware=self.hand.firmware_info.controller_firmware_version,
+                             firmware=fw_ver, firmware_supported=is_firmware_supported(fw_ver),
+                             min_firmware=MIN_FIRMWARE_VERSION_STR,
                              layout=layout.layout_id, sdk_version=str(sdk.get_sdk_version()))
             if self._legacy_mit_cfg == "auto":
-                self.legacy_mit = (self.info["firmware"] == "0.1.5" and self.info["product_code"] == "UT2")
+                self.legacy_mit = (is_firmware_015(fw_ver) and self.info["product_code"] == "UT2")
             cfg = await asyncio.wait_for(self.hand.config.snapshot(), 2)
             self._update_limits(cfg)
             return self.info.copy()
@@ -363,12 +441,17 @@ class Revo3Device:
         if data.get("software_stop_enabled", False) and not allow_stopped:
             raise RuntimeError("REVO3 software stop is latched")
 
-    async def _check_mode(self, mode):
+    async def _check_mode(self, mode, *, allow_switch: bool = False):
         if mode not in ("position", "impedance", "torque"):
             raise ValueError(f"Unsupported REVO3 control mode: {mode}")
-        if self.info["firmware"] == "0.1.5":
+        fw_ver = self.info.get("firmware")
+        if not self._allow_unsupported_firmware:
+            validate_firmware_version(fw_ver)
+        if is_firmware_015(fw_ver):
             if self.info["product_code"] != "UT2":
                 raise RuntimeError("Legacy 0.1.5 motion is supported only on the UT2")
+            if self._legacy_mit_cfg == "auto":
+                self.legacy_mit = (mode in ("impedance", "torque"))
             if mode in ("impedance", "torque") and self.legacy_mit:
                 return
             if mode == "position" and not self.legacy_mit:
@@ -376,9 +459,15 @@ class Revo3Device:
             raise RuntimeError("Use position, or select legacy_mit for impedance/current on UT2 firmware 0.1.5")
         if self.legacy_mit:
             raise RuntimeError("legacy_mit requires UT2 firmware 0.1.5")
-        # Whole-hand mode (register 900) is distinct from the Servo packet type.
-        # The SDK's control_mode example requires Mit before Servo on supporting firmware.
+        # Whole-hand mode (register 900) is distinct from the Servo packet type on firmware > 0.1.5.
+        # The SDK's control_mode contract requires Mit before Servo on supporting firmware.
         actual = _label(await asyncio.wait_for(self.hand.motion.get_control_mode(), 2))
+        if actual != "Mit" and allow_switch and self._auto_select_mit and hasattr(self.hand.motion, "set_control_mode"):
+            sdk = _sdk()
+            mit_enum = getattr(getattr(sdk, "HandControlMode", None), "Mit", None)
+            if mit_enum is not None:
+                await asyncio.wait_for(self.hand.motion.set_control_mode(mit_enum), 2)
+                actual = _label(await asyncio.wait_for(self.hand.motion.get_control_mode(), 2))
         if actual != "Mit":
             raise RuntimeError(f"REVO3 whole-hand mode is {actual}; select Mit before starting Servo")
 
@@ -410,7 +499,7 @@ class Revo3Device:
             raise ValueError("timeout_ms must be a positive integer")
         data = await self.health()
         self._validate_health(data, allow_stopped=recover_stop)
-        await self._check_mode(mode)
+        await self._check_mode(mode, allow_switch=True)
         state = await self.read()
         self.check_feedback(state)
         lo, hi = self.limits.T
@@ -427,6 +516,7 @@ class Revo3Device:
                 self._session.close()
                 self._session = None
                 await asyncio.wait_for(self.hand.motion.recover_software_stop(), 2)
+                await self._check_mode(mode, allow_switch=True)
                 await self.check_health()
                 self._session = self.hand.motion.open_servo(command_timeout_ms=timeout_ms)
                 await self.write(mode, q=target, qd=zeros, kp=kp, kd=kd, effort=zeros)

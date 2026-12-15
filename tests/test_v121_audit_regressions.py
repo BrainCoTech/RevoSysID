@@ -35,16 +35,23 @@ from revo3_unified import (
     joint_ctrl_to_xml_ctrl,
     load_combined_datasets,
 )
-from revo3_unified._hw_worker import _do_estop
+from revo3_unified._hw_worker import _do_estop, _do_recover, _do_status
 from revo3_unified.cli import main as cli_main
 from revo3_unified.collector import collect_plan, verify_plans_dry_run
 from revo3_unified.controller import Revo3Controller
 from revo3_unified.data import extract_manifest_serial, load_manifest_dataset, summarize_split_metrics
 from revo3_unified.device import (
+    MIN_FIRMWARE_VERSION,
+    MIN_FIRMWARE_VERSION_STR,
     Revo3Device,
     _acquire_port_flock,
     _find_other_pids_holding_tty,
     _release_port_flock,
+    discover,
+    is_firmware_015,
+    is_firmware_supported,
+    parse_firmware_version,
+    validate_firmware_version,
 )
 from revo3_unified.fitter import _seg_has_joint
 from revo3_unified.gui_server import GuiAppState, _strict_bool
@@ -55,11 +62,20 @@ def _install_mock_sdk(
     monkeypatch: pytest.MonkeyPatch,
     *,
     latch_succeeds: bool = True,
-    firmware: str = "0.1.5",
+    firmware: str | None = "0.1.5",
     product_code: str = "UT2",
-) -> dict[str, int]:
+    initial_control_mode: str = "Position",
+) -> dict[str, Any]:
     """Install an in-memory mock `bc_revo3_sdk` matching `Revo3Device.connect()` & `latch_software_stop()`."""
-    counts = {"software_stop": 0, "connect": 0, "close": 0}
+    counts: dict[str, Any] = {
+        "software_stop": 0,
+        "recover_software_stop": 0,
+        "connect": 0,
+        "close": 0,
+        "set_control_mode": [],
+        "servo_cmds": [],
+        "control_mode": initial_control_mode,
+    }
     fw_val = firmware
     pc_val = product_code
 
@@ -87,7 +103,7 @@ def _install_mock_sdk(
 
     @dataclass
     class _HealthSnap:
-        safety_state: str = "Normal"
+        safety_state: str = "Operational"
         system_state: int = 0
         error_code: int = 0
         faulted_motor_count: int = 0
@@ -100,6 +116,19 @@ def _install_mock_sdk(
         async def snapshot(self) -> _HealthSnap:
             return _HealthSnap()
 
+    class _ServoSession:
+        def close(self) -> None:
+            counts["servo_cmds"].append("close")
+
+        async def send_position(self, pos: list[float]) -> None:
+            counts["servo_cmds"].append(("pos", len(pos)))
+
+        async def send_mit(self, pos: list[float], rpm: list[float], kp: list[float], kd: list[float], ma: list[float]) -> None:
+            counts["servo_cmds"].append(("mit", len(pos)))
+
+        async def send_current(self, ma: list[float]) -> None:
+            counts["servo_cmds"].append(("current", len(ma)))
+
     class _Motion:
         def __init__(self, cfg: _Cfg) -> None:
             self._cfg = cfg
@@ -108,6 +137,32 @@ def _install_mock_sdk(
             counts["software_stop"] += 1
             if latch_succeeds:
                 self._cfg._latched = True
+
+        async def recover_software_stop(self) -> None:
+            counts["recover_software_stop"] += 1
+            self._cfg._latched = False
+
+        async def get_control_mode(self) -> str:
+            return str(counts["control_mode"])
+
+        async def set_control_mode(self, mode: Any) -> None:
+            label = str(mode).rsplit(".", 1)[-1]
+            counts["set_control_mode"].append(label)
+            counts["control_mode"] = label
+
+        def open_servo(self, command_timeout_ms: int = 250) -> _ServoSession:
+            counts["servo_cmds"].append(("open", command_timeout_ms))
+            return _ServoSession()
+
+    class _State:
+        async def snapshot(self) -> Any:
+            return types.SimpleNamespace(
+                positions_deg=[0.0] * DOF,
+                velocities_rpm=[0.0] * DOF,
+                currents_ma=[0.0] * DOF,
+                operating_states=[2048] * DOF,
+                timestamp=types.SimpleNamespace(sec=1, nsec=5000, clock="ProcessMonotonic"),
+            )
 
     @dataclass
     class _Endpoint:
@@ -139,6 +194,7 @@ def _install_mock_sdk(
         def __init__(self) -> None:
             self.config = _Cfg()
             self.health = _Health()
+            self.state = _State()
             self.motion = _Motion(self.config)
             self.device_info = _DevInfo()
             self.firmware_info = _FwInfo()
@@ -164,6 +220,7 @@ def _install_mock_sdk(
     fake_mod.Manager = _MockManager
     fake_mod.ProtocolType = types.SimpleNamespace(Modbus="Modbus")
     fake_mod.Rs485Baudrate = types.SimpleNamespace(Baud5Mbps="Baud5Mbps")
+    fake_mod.HandControlMode = types.SimpleNamespace(Mit="HandControlMode.Mit", Position="HandControlMode.Position", Damping="HandControlMode.Damping")
     fake_mod.main_mod = fake_mod
     monkeypatch.setitem(sys.modules, "bc_revo3_sdk", fake_mod)
     monkeypatch.setattr("revo3_unified.device._assert_serial_ports_free", lambda port: None)
@@ -722,3 +779,85 @@ def test_legacy_21capture_36_validation_segments_zero_divergence():
         summary = summarize_split_metrics(ev, list(va_segs.keys()))
         assert summary.get("diverged_segments", 0) == 0
         assert math.isfinite(summary["rmse_deg"])
+
+
+def test_v134_firmware_min_015_gate_and_modern_mit_switch(monkeypatch: pytest.MonkeyPatch):
+    assert MIN_FIRMWARE_VERSION == (0, 1, 5)
+    assert MIN_FIRMWARE_VERSION_STR == "0.1.5"
+
+    # 1. SemVer / embedded firmware string parsing & >= 0.1.5 boundary checks
+    for bad_fw in (None, "", "   ", "unknown", "0.0.9", "0.1.0", "0.1.4", "v0.1.4", "0.1.4.9", "0.1.5-rc1", "0.1.5-beta"):
+        assert not is_firmware_supported(bad_fw), f"Expected {bad_fw!r} to be rejected"
+        assert not is_firmware_015(bad_fw)
+        with pytest.raises(RuntimeError, match="0.1.5"):
+            validate_firmware_version(bad_fw)
+
+    for ok_015 in ("0.1.5", "v0.1.5", "V0.1.5", "0.1.5.0", "0.1.5+20261215"):
+        assert is_firmware_supported(ok_015), f"Expected {ok_015!r} to be accepted"
+        assert is_firmware_015(ok_015)
+        assert parse_firmware_version(ok_015) == (0, 1, 5, 0)
+
+    for ok_newer in ("0.1.5.1", "0.1.6", "v0.1.6", "0.1.6-rc1", "0.2.0", "0.2.1", "1.0.0"):
+        assert is_firmware_supported(ok_newer), f"Expected {ok_newer!r} to be accepted"
+        assert not is_firmware_015(ok_newer)
+
+    # 2. Old firmware (< 0.1.5) is flagged in discover() and strictly blocked on connect/status/recover/controller,
+    #    while emergency hardware E-STOP remains unconditionally operational!
+    for old_fw in ("0.1.4", None):
+        counts_old = _install_mock_sdk(monkeypatch, firmware=old_fw, product_code="UT2")
+        found = asyncio.run(discover(port="/dev/mockUSB0", slave_id=127))
+        assert len(found) == 1
+        assert found[0]["firmware_supported"] is False
+        assert found[0]["min_firmware"] == "0.1.5"
+
+        dev_bad = Revo3Device(port="/dev/mockUSB0", slave_id=127, legacy_mit="auto")
+        with pytest.raises(RuntimeError, match=">= 0.1.5"):
+            asyncio.run(dev_bad.connect())
+        assert dev_bad.hand is None and dev_bad.manager is None and dev_bad._lock_fh is None
+        assert counts_old["close"] >= 1
+
+        with pytest.raises(RuntimeError, match=">= 0.1.5"):
+            asyncio.run(_do_status("/dev/mockUSB0", 127, None))
+        with pytest.raises(RuntimeError, match=">= 0.1.5"):
+            asyncio.run(_do_recover("/dev/mockUSB0", 127, None))
+
+        ctrl_bad = Revo3Controller(port="/dev/mockUSB0", mode="impedance")
+        with pytest.raises(RuntimeError, match=">= 0.1.5"):
+            asyncio.run(ctrl_bad.start())
+
+        # Emergency E-STOP must NEVER refuse to stop a motor even on degraded/old firmware
+        es_res = asyncio.run(_do_estop("/dev/mockUSB0", 127, None))
+        assert es_res["ok"] is True and es_res["software_stop_enabled"] is True
+
+    # 3. Firmware == 0.1.5 supports both impedance/torque (legacy_mit=True) and position (legacy_mit=False) under 'auto'
+    _install_mock_sdk(monkeypatch, firmware="v0.1.5", product_code="UT2")
+    dev_015 = Revo3Device(port="/dev/mockUSB0", legacy_mit="auto")
+    info_015 = asyncio.run(dev_015.connect())
+    assert info_015["firmware_supported"] is True
+    assert dev_015.legacy_mit is True
+    asyncio.run(dev_015.arm("position"))
+    assert dev_015.legacy_mit is False
+    asyncio.run(dev_015.close())
+
+    # 4. Firmware > 0.1.5 (e.g. 0.1.6 / 0.2.1) auto-switches whole-hand register 900 from Position -> Mit on arm(),
+    #    and still raises during check_health() if mode is externally altered mid-servo!
+    counts_new = _install_mock_sdk(monkeypatch, firmware="0.1.6", product_code="UT2", initial_control_mode="Position")
+    found_new = asyncio.run(discover(port="/dev/mockUSB0", slave_id=127))
+    assert found_new[0]["firmware_supported"] is True
+
+    dev_new = Revo3Device(port="/dev/mockUSB0", legacy_mit="auto")
+    asyncio.run(dev_new.connect())
+    assert dev_new.legacy_mit is False
+    kp_arr = np.full(DOF, 2.0)
+    kd_arr = np.full(DOF, 0.2)
+    asyncio.run(dev_new.arm("impedance", kp=kp_arr, kd=kd_arr))
+    assert counts_new["set_control_mode"] == ["Mit"]
+    assert counts_new["control_mode"] == "Mit"
+
+    # External drift to Damping during active Servo must be caught by check_health() without writing register 900
+    counts_new["control_mode"] = "Damping"
+    with pytest.raises(RuntimeError, match="select Mit"):
+        asyncio.run(dev_new.check_health(include_config=True))
+    assert counts_new["set_control_mode"] == ["Mit"]
+    asyncio.run(dev_new.close())
+

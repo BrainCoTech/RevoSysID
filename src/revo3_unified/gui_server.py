@@ -1,4 +1,4 @@
-"""Zero-dependency local Web GUI host server for guided REVO3 Ultra21 Unified SysID (v1.2.0).
+"""Zero-dependency local Web GUI host server for guided REVO3 Ultra21 Unified SysID.
 
 Serves a 5-step Chinese engineering wizard over ``http.server.ThreadingHTTPServer``
 with Server-Sent Events (SSE) live log streaming, subprocess-isolated ``collect`` and
@@ -189,18 +189,30 @@ def _discover_datasets(work_root: Path) -> list[dict]:
     return found
 
 
-def _discover_models(work_root: Path) -> list[dict]:
+def _discover_models(work_root: Path, last_fit: dict | None = None, *, is_allowed=None) -> list[dict]:
     models: list[dict] = []
     seen: set[Path] = set()
     pre = default_pretrained_json()
     if pre.is_file():
-        seen.add(pre.resolve())
+        pre_res = pre.resolve()
+        seen.add(pre_res)
         models.append(dict(
-            label=f"内置预辨识模型 (v{__version__} · 实机留出 0.312° / 80Hz 0.401° · 基准集 1.018°)",
-            path=str(pre),
-            dir=str(pre.parent),
+            label="出厂模型 · REVO3 右手",
+            path=str(pre_res),
+            dir=str(pre_res.parent),
             builtin=True,
         ))
+    # Custom fit destinations need not be direct children of outputs/.
+    if last_fit and last_fit.get("config_json"):
+        fitted = Path(str(last_fit["config_json"])).expanduser().resolve()
+        if (is_allowed is None or is_allowed(fitted)) and fitted.is_file() and fitted not in seen:
+            seen.add(fitted)
+            models.append(dict(
+                label=f"最近辨识 · {fitted.parent.name} · {last_fit.get('serial_number') or '未知序列号'}",
+                path=str(fitted),
+                dir=str(fitted.parent),
+                builtin=False,
+            ))
     for base in (work_root / "outputs", Path.cwd() / "outputs", repo_root() / "outputs"):
         if not base.is_dir():
             continue
@@ -228,11 +240,13 @@ class GuiAppState:
         self._subscribers: list[queue.Queue[str]] = []
         self._log_history: list[dict] = []
         self._proc: subprocess.Popen[str] | None = None
+        self._reader_thread: threading.Thread | None = None
         self.active_job: dict | None = None
         self.last_scan: list[dict] = []
         self.last_status: dict | None = None
         self.last_dataset: str | None = None
         self.last_fit_out: str | None = None
+        self.last_fit: dict | None = None
         self.last_export_out: str | None = str(default_pretrained_dir())
         self.last_export_files: dict[str, str] = {}
         self.selected_device: dict = dict(port=None, slave_id=127, serial=None)
@@ -290,6 +304,8 @@ class GuiAppState:
         with self._lock:
             job = None if self.active_job is None else dict(self.active_job)
             logs = list(self._log_history[-120:])
+            last_fit = None if self.last_fit is None else dict(self.last_fit)
+            last_fit_out = self.last_fit_out
         return dict(
             work_root=str(self.work_root),
             repo_root=str(repo_root()),
@@ -300,17 +316,18 @@ class GuiAppState:
             xml_path=str(default_xml_path("right")),
             usd_path=str(default_usd_path("right")),
             plans_dir=str(default_plans_dir()),
-            pretrained_json=str(default_pretrained_json()),
+            pretrained_json=str(default_pretrained_json().resolve()),
             pretrained_dir=str(default_pretrained_dir()),
             active_job=job,
             selected_device=dict(self.selected_device),
             last_scan=list(self.last_scan),
             last_status=self.last_status,
             last_dataset=self.last_dataset,
-            last_fit_out=self.last_fit_out,
+            last_fit_out=last_fit_out,
+            last_fit=last_fit,
             last_export_out=self.last_export_out,
             datasets=_discover_datasets(self.work_root),
-            models=_discover_models(self.work_root),
+            models=_discover_models(self.work_root, last_fit, is_allowed=self.is_allowed_path),
             logs=logs,
         )
 
@@ -323,7 +340,7 @@ class GuiAppState:
         on_done=None,
     ) -> dict:
         with self._lock:
-            if self._proc is not None and self._proc.poll() is None:
+            if self._proc is not None:
                 cur_kind = self.active_job["kind"] if self.active_job else "unknown"
                 raise RuntimeError(f"当前已有正在运行的任务：{cur_kind}，请等待完成或先点击停止。")
             job = dict(
@@ -409,39 +426,53 @@ class GuiAppState:
                 self.log(f"后台任务异常: {exc!r}", level="error")
                 rc = -1
 
-            job["returncode"] = int(rc)
-            if job.get("status") != "aborted":
-                job["status"] = "succeeded" if rc == 0 else "failed"
-            if rc == 0:
-                job["progress"] = 100.0
-                job["stage"] = "已完成"
+            # Publish terminal status and validated result atomically so /api/state never
+            # reports a succeeded fit before revo3_right_unified.json has been verified.
+            finished = dict(job, returncode=int(rc), finished_at=time.time())
+            if finished.get("status") == "aborted":
+                finished["stage"] = "已中止"
+            elif rc != 0:
+                finished.update(status="failed", stage=f"执行失败 (exit={rc})")
             else:
-                job["stage"] = "已中止" if job["status"] == "aborted" else f"执行失败 (exit={rc})"
-            job["finished_at"] = time.time()
-
-            extra = None
-            if rc == 0 and on_done is not None:
-                try:
-                    extra = on_done(job)
-                except Exception as exc:
-                    self.log(f"后处理回调异常: {exc!r}", level="error")
-            if extra is not None:
-                job["result"] = extra
+                finished.update(status="succeeded", stage="已完成", progress=100.0)
+                if on_done is not None:
+                    try:
+                        result = on_done(finished)
+                        if result is not None:
+                            finished["result"] = result
+                    except Exception as exc:
+                        finished.update(status="failed", stage=f"结果读取失败 ({exc})")
+                        self.log(finished["stage"], level="error")
 
             with self._lock:
                 if self._proc is proc:
                     self._proc = None
+                    self._reader_thread = None
                 if self.active_job is not None and self.active_job.get("id") == job["id"]:
-                    self.active_job = dict(job)
-            self.emit("job", dict(job))
+                    self.active_job = finished
+                    if kind == "fit":
+                        result = finished.get("result") or {}
+                        self.last_fit = dict(
+                            id=job["id"],
+                            config_json=result.get("config_json"),
+                            serial_number=result.get("serial_number"),
+                        )
+                        self.last_fit_out = result.get("out_dir")
+                        if self.last_fit_out:
+                            self.last_export_out = self.last_fit_out
+            self.emit("job", finished)
 
         t = threading.Thread(target=_reader, daemon=True)
+        with self._lock:
+            if self._proc is proc:
+                self._reader_thread = t
         t.start()
         return dict(job)
 
     def stop_active_job(self) -> bool:
         with self._lock:
             proc = self._proc
+            reader_t = self._reader_thread
             if proc is None or proc.poll() is not None:
                 return False
             if self.active_job is not None:
@@ -461,22 +492,24 @@ class GuiAppState:
                 proc.kill()
             except Exception:
                 pass
-            return True
-        try:
-            os.killpg(proc.pid, signal.SIGINT)
+        else:
             try:
-                proc.wait(timeout=1.0)
-            except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGTERM)
+                os.killpg(proc.pid, signal.SIGINT)
                 try:
-                    proc.wait(timeout=0.8)
+                    proc.wait(timeout=1.0)
                 except subprocess.TimeoutExpired:
-                    os.killpg(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
-        except Exception:
-            try:
-                proc.terminate()
+                    os.killpg(proc.pid, signal.SIGTERM)
+                    try:
+                        proc.wait(timeout=0.8)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
             except Exception:
-                pass
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+        if reader_t is not None and reader_t is not threading.current_thread():
+            reader_t.join(timeout=1.5)
         return True
 
     def is_allowed_path(self, target: Path) -> bool:
@@ -577,6 +610,13 @@ def _make_handler(state: GuiAppState):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
+        def handle(self) -> None:
+            # Browsers may drop an idle socket on reload or when cancelling a download.
+            try:
+                super().handle()
+            except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
+                self.close_connection = True
+
         def log_message(self, format: str, *args) -> None:
             return
 
@@ -673,14 +713,21 @@ def _make_handler(state: GuiAppState):
                 buf = io.BytesIO()
                 with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                     for f in sorted(target_dir.rglob("*")):
-                        if f.is_file():
+                        if (
+                            f.is_file()
+                            and not f.is_symlink()
+                            and "__pycache__" not in f.parts
+                            and f.suffix not in {".pyc", ".pyo"}
+                            and f.name != ".DS_Store"
+                        ):
                             zf.write(f, arcname=f.relative_to(target_dir).as_posix())
                 data = buf.getvalue()
                 fname = f"revo3_unified_assets_{target_dir.name}.zip"
+                encoded = urllib.parse.quote(fname, safe="")
                 self.close_connection = True
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "application/zip")
-                self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+                self.send_header("Content-Disposition", f"attachment; filename=\"revo3_assets.zip\"; filename*=UTF-8''{encoded}")
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("Connection", "close")
                 self.end_headers()
@@ -714,14 +761,24 @@ def _make_handler(state: GuiAppState):
                         res = _run_hw_worker("scan", port=port, slave_id=slave_id, timeout_s=30.0)
                     devs = res.get("devices", [])
                     state.last_scan = devs
-                    if devs:
-                        state.selected_device = dict(
-                            port=devs[0]["port"],
-                            slave_id=devs[0]["slave_id"],
-                            serial=devs[0]["serial"],
+                    supported_devs = [d for d in devs if d.get("firmware_supported", True)]
+                    unsupported_devs = [d for d in devs if d.get("firmware_supported") is False]
+                    for ud in unsupported_devs:
+                        state.log(
+                            f"固件版本受限：设备 {ud.get('serial')} ({ud.get('port')}) 固件为 {ud.get('firmware')!r}，要求 >= {ud.get('min_firmware', '0.1.5')}，已禁止连接与采数！",
+                            level="error",
                         )
-                        state.log(f"发现 {len(devs)} 台 REVO3 设备：{devs[0]['serial']} ({devs[0]['port']}, fw={devs[0]['firmware']})", level="ok")
-                    else:
+                    if supported_devs:
+                        state.selected_device = dict(
+                            port=supported_devs[0]["port"],
+                            slave_id=supported_devs[0]["slave_id"],
+                            serial=supported_devs[0]["serial"],
+                        )
+                        state.log(
+                            f"发现 {len(supported_devs)} 台符合固件要求 (>=0.1.5) 的 REVO3 设备：{supported_devs[0]['serial']} ({supported_devs[0]['port']}, fw={supported_devs[0]['firmware']})",
+                            level="ok",
+                        )
+                    elif not unsupported_devs:
                         state.log("未检测到 REVO3 设备，请检查供电、USB 转 RS-485 接线及 Linux dialout 串口权限。", level="warn")
                     self._send_json(dict(ok=True, devices=devs))
                     return
@@ -898,28 +955,28 @@ def _make_handler(state: GuiAppState):
                         cmd.append("--standalone")
 
                     def _on_fit_done(job_info):
-                        state.last_fit_out = str(out_path)
-                        state.last_export_out = str(out_path)
-                        cfg_file = out_path / "revo3_right_unified.json"
+                        cfg_file = (out_path / "revo3_right_unified.json").resolve()
+                        if not state.is_allowed_path(cfg_file) or not cfg_file.is_file():
+                            raise ValueError("未找到本次辨识的模型文件，请检查输出目录。")
+                        cfg = UnifiedConfig.load(cfg_file)
+                        md = cfg.metadata
                         summary: dict = {}
-                        if cfg_file.is_file():
-                            raw_cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
-                            md = raw_cfg.get("metadata") if isinstance(raw_cfg.get("metadata"), dict) and raw_cfg.get("metadata") else raw_cfg
-                            sb2 = md.get("benchmark_scoreboard_2ms", {})
-                            sb12 = md.get("benchmark_scoreboard_12p5ms", {})
-                            if "unseen_holdout_5finger" in sb2:
-                                summary["val_all_rmse_deg"] = sb2["unseen_holdout_5finger"].get("rmse_deg")
-                                summary["heldout_all_rmse_deg"] = sb12.get("unseen_holdout_5finger", {}).get("rmse_deg")
-                                summary["metric_labels"] = ("2ms 留出 RMSE", "12.5ms(80Hz) 留出 RMSE")
-                            else:
-                                summary["val_all_rmse_deg"] = md.get("validation_summary", {}).get("rmse_deg")
-                                summary["heldout_all_rmse_deg"] = md.get("heldout_gain_summary", {}).get("rmse_deg")
-                                summary["metric_labels"] = ("验证集位置 RMSE", "未见增益留出 RMSE")
-                            summary["fit_stats"] = md.get("fit_stats", {})
+                        sb2 = md.get("benchmark_scoreboard_2ms", {})
+                        sb12 = md.get("benchmark_scoreboard_12p5ms", {})
+                        if "unseen_holdout_5finger" in sb2:
+                            summary["val_all_rmse_deg"] = sb2["unseen_holdout_5finger"].get("rmse_deg")
+                            summary["heldout_all_rmse_deg"] = sb12.get("unseen_holdout_5finger", {}).get("rmse_deg")
+                            summary["metric_labels"] = ("2ms 留出 RMSE", "12.5ms(80Hz) 留出 RMSE")
+                        else:
+                            summary["val_all_rmse_deg"] = md.get("validation_summary", {}).get("rmse_deg")
+                            summary["heldout_all_rmse_deg"] = md.get("heldout_gain_summary", {}).get("rmse_deg")
+                            summary["metric_labels"] = ("验证集位置 RMSE", "未见增益留出 RMSE")
+                        summary["fit_stats"] = md.get("fit_stats", {})
                         return dict(
                             out_dir=str(out_path),
                             summary=summary,
                             config_json=str(cfg_file),
+                            serial_number=cfg.serial_number,
                         )
 
                     job = state.start_subprocess_job(
@@ -931,7 +988,15 @@ def _make_handler(state: GuiAppState):
                     return
 
                 if path == "/api/export":
-                    cfg_raw = str(body.get("config") or default_pretrained_json())
+                    # Allow omitted/null config to default to factory model ONLY before any fit attempt;
+                    # empty string ("") or missing config after a fit attempt requires explicit user choice.
+                    raw_cfg_in = body.get("config")
+                    if raw_cfg_in is None and state.last_fit is None:
+                        cfg_raw = str(default_pretrained_json().resolve())
+                    elif isinstance(raw_cfg_in, str) and raw_cfg_in.strip():
+                        cfg_raw = raw_cfg_in.strip()
+                    else:
+                        raise ValueError("请先在第 5 步选择要导出的模型文件。")
                     cfg_p = Path(cfg_raw).expanduser()
                     cfg_path = ((state.work_root / cfg_p) if not cfg_p.is_absolute() else cfg_p).resolve()
                     if not state.is_allowed_path(cfg_path) or not cfg_path.is_file():
@@ -977,6 +1042,8 @@ def _make_handler(state: GuiAppState):
                         out_dir=str(out_path),
                         standalone=standalone,
                         files=files_str,
+                        config_json=str(cfg_path),
+                        serial_number=cfg.serial_number,
                         zip_url=f"/api/download_zip?dir={urllib.parse.quote(str(out_path))}",
                     ))
                     return

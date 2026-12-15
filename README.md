@@ -1,7 +1,7 @@
-# BrainCo REVO3 Ultra21 系统辨识、三维连通与仿真资产套件（Ubuntu AppImage / tar.gz & Windows 版 v1.3.3）
+# BrainCo REVO3 Ultra21 系统辨识、三维连通与仿真资产套件（Ubuntu AppImage / tar.gz & Windows 版 v1.3.4）
 
-> 面向 **Ubuntu 22.04 / 24.04（x86_64 / aarch64）** 与 **Windows 10 / 11（x64）** 的跨平台一体化交付套件。
-> 基于 BrainCo 官方 `RevoSysID v1.3.3` 统一电-机灰盒内核构建，集成 **PySide6 原生桌面端三维双姿态（期望轨迹 + 真机反馈）工作台**、**5 步中文 Web 引导上位机**、**RS-485 5Mbps 连通监控与强制急停回读链路**、**预编译多核 C 加速辨识引擎（Ubuntu `.so` / Windows `.dll`）**、**独立预标定 MuJoCo / Isaac Lab / OpenUSD 资产**与 **拉普拉斯后验域随机化（Posterior DR）**。
+> 面向 **Ubuntu 22.04 / 24.04（x86_64 / aarch64）** 与 **Windows 10 / 11（x64）** 的跨平台一体化交付套件（真机连接要求 **REVO3 控制器固件版本 ≥ 0.1.5**）。
+> 基于 BrainCo 官方 `RevoSysID v1.3.4` 统一电-机灰盒内核构建，集成 **PySide6 原生桌面端三维双姿态（期望轨迹 + 真机反馈）工作台**、**5 步中文 Web 引导上位机**、**RS-485 5Mbps 连通监控与强制急停回读链路**、**预编译多核 C 加速辨识引擎（Ubuntu `.so` / Windows `.dll`）**、**独立预标定 MuJoCo / Isaac Lab / OpenUSD 资产**与 **拉普拉斯后验域随机化（Posterior DR）**。
 
 ---
 
@@ -60,7 +60,7 @@ cd RevoSysID-Linux-v1.2.0
 # 1）纯仿真 / 离线辨识 / 资产导出（无需真机 SDK）
 ./install.sh --sim-only
 
-# 2）若需要连接 REVO3 真机采数（同时安装 bc-revo3-sdk>=2.3.2）
+# 2）若需要连接 REVO3 真机采数（同时安装 bc-revo3-sdk>=2.3.2；真机控制器固件要求 >= 0.1.5）
 ./install.sh --with-hardware
 
 # 国内网络可追加 --cn-mirror 启用清华 PyPI 镜像加速：
@@ -129,7 +129,9 @@ robot_cfg = make_revo3_delayed_pd_cfg(kp_cmd=2.0, kd_cmd=0.2, sim_dt=0.002)
 ```
 
 - **本机桌面 Linux**：自动打开 `http://127.0.0.1:8765`。
-- **远程 SSH Linux 服务器**：脚本自动检测 `$SSH_CONNECTION` 并切换为 `--host 0.0.0.0 --no-browser`，在本地电脑执行 `ssh -L 8765:127.0.0.1:8765 <user>@<服务器IP>` 后打开本地浏览器 `http://127.0.0.1:8765` 即可。
+- **远程 SSH Linux 服务器**：默认仅安全监听本机 `127.0.0.1` 并自动关闭拉起浏览器（不会擅自暴露到公网/局域网），请在本地电脑执行 `ssh -L 8765:127.0.0.1:8765 <user>@<服务器IP>` 后打开本地浏览器 `http://127.0.0.1:8765`。
+- **真机固件准入要求**：仅支持 **REVO3 Ultra21 右手**且控制器固件版本为 **`0.1.5` 及之后版本（`>= 0.1.5`）**。
+- **Step 5 模型选择与导出核对**：成功辨识后自动选中本次「最近辨识」结果（若拟合失败或模型文件已移走，需手动重新选择有效模型，不会静默回退到出厂模型）。
 - 界面内置顶部常驻红色 **`■ E-STOP 软件急停`** 按钮，且实机采数前强制要求先通过 **Dry-Run 预检**。
 
 ### 方式 2：纯命令行工具（`revo3-unified`）
@@ -147,9 +149,9 @@ revo3-unified collect --mode quick --out captures/my_hand --run  # 真机快速�
 revo3-unified collect --mode full  --out captures/my_hand --run  # 真机完整安全采数（7组正交增益，约25分钟）
 
 revo3-unified fit --dataset captures/my_hand --out outputs/my_hand --standalone   # 3阶段自动辨识并导出
-revo3-unified eval --dts 0.002 0.0125 --compare-native-xml       # 评测模型多步长与原生 XML 精度
-revo3-unified export --out outputs/my_assets --kp-cmd 2.0 --kd-cmd 0.2 --sim-dt 0.002 --standalone
-revo3-unified sample-dr --num-envs 1024 --out outputs/dr.npz     # 采样拉普拉斯后验 DR 环境参数
+revo3-unified eval --config outputs/my_hand/revo3_right_unified.json --dataset captures/my_hand --dts 0.002 0.0125 --compare-native-xml
+revo3-unified export --config outputs/my_hand/revo3_right_unified.json --out outputs/my_assets --kp-cmd 2.0 --kd-cmd 0.2 --sim-dt 0.002 --standalone
+revo3-unified sample-dr --config outputs/my_hand/revo3_right_unified.json --num-envs 1024 --out outputs/dr.npz
 ```
 
 > **安全红线**：真机运动前请务必将灵巧手稳固夹持在台架上、确保五指全行程无任何障碍物，并保持物理断电开关触手可及。`collect` 命令默认处于 **Dry-Run** 状态，仅显式传入 `--run` 时才会驱动电机。
@@ -178,6 +180,7 @@ revo3-unified sample-dr --num-envs 1024 --out outputs/dr.npz     # 采样拉普�
 | `./install.sh` 报 `python3 -m venv` 失败 | 执行 `sudo apt update && sudo apt install -y python3-venv` 后重跑 |
 | 自检显示 `Python fallback`（仿真/辨识较慢） | 执行 `sudo apt install -y build-essential` 后重跑 `revo3-unified demo` 自动编译 C 核 |
 | 实机采数提示 `software stop is latched` | 确认手指净空后追加 `--recover-stop`（Web 界面勾选安全确认后默认自动恢复） |
+| 连接真机提示 `Unsupported REVO3 firmware` | 本套件限制控制器固件版本为 **`>= 0.1.5`**，请将灵巧手控制器固件升级至 `0.1.5` 或更新版本 |
 | 关节序号映射不明确 | 运行 `python examples/01_mujoco_quickstart.py` 会完整打印 `ctrl[0..20]` 对应关节名与限位 |
 
 ---
