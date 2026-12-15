@@ -14,7 +14,7 @@ import sys
 import numpy as np
 
 from revo3_unified.constants import DOF, FINGER_ORDER
-from revo3_unified.data import load_manifest_dataset, load_npz_dataset
+from revo3_unified.data import is_bundled_npz_dataset, load_manifest_dataset, load_npz_dataset
 
 
 def _check_segment(name: str, seg: dict) -> list[str]:
@@ -29,8 +29,11 @@ def _check_segment(name: str, seg: dict) -> list[str]:
 
     q_meas = np.asarray(seg["q_meas"], dtype=np.float64)
     q_cmd = np.asarray(seg["q_cmd"], dtype=np.float64)
+    kp_cmd = np.asarray(seg["kp_cmd"], dtype=np.float64)
+    kd_cmd = np.asarray(seg["kd_cmd"], dtype=np.float64)
     effort = np.asarray(seg["effort_a"], dtype=np.float64)
     t_state = np.asarray(seg["t_state"], dtype=np.float64)
+    t_cmd = np.asarray(seg["t_cmd"], dtype=np.float64)
 
     if q_meas.ndim != 2 or q_meas.shape[1] != DOF:
         issues.append(f"[{name}] q_meas 维度应为 (N, {DOF})，实际为 {q_meas.shape}")
@@ -40,6 +43,12 @@ def _check_segment(name: str, seg: dict) -> list[str]:
         issues.append(f"[{name}] 帧数过少 ({len(t_state)} < 20)")
     elif np.any(np.diff(t_state) <= 0):
         issues.append(f"[{name}] t_state 不是严格单调递增的时间戳（单位需为秒 s）")
+    if len(t_cmd) < 2:
+        issues.append(f"[{name}] t_cmd 指令帧数过少 ({len(t_cmd)} < 2)")
+    elif np.any(np.diff(t_cmd) < 0):
+        issues.append(f"[{name}] t_cmd 存在时间倒退（单位需为秒 s）")
+    if np.any(kp_cmd < 0) or np.any(kd_cmd < 0):
+        issues.append(f"[{name}] kp_cmd / kd_cmd 不能为负数")
 
     # 常见单位错误检测：角度误用 deg 而非 rad，电流误用 mA 而非 A
     if np.max(np.abs(q_meas)) > 3.5:
@@ -63,7 +72,7 @@ def main() -> int:
     p = Path(args.dataset).expanduser().resolve()
 
     all_issues: list[str] = []
-    if p.is_file() and p.suffix == ".npz":
+    if is_bundled_npz_dataset(p):
         meta, segs = load_npz_dataset(p)
         print(f"检测到 160Hz/多工况 NPZ 数据集: {p.name}")
         print(f"  设备序列号: {meta.get('serial_number', 'unknown')} | 轨迹段数: {len(segs)}")
@@ -71,7 +80,7 @@ def main() -> int:
             all_issues.extend(_check_segment(sname, seg))
     else:
         fit_f, val_f, ho_f = load_manifest_dataset(p)
-        print(f"检测到 50Hz manifest.json 采集目录: {p}")
+        print(f"检测到 50Hz 采集数据 (manifest.json 或单次 feedback.npz): {p}")
         for fg in FINGER_ORDER:
             print(f"  - {fg:7s}: train={len(fit_f[fg])} 段 | val={len(val_f[fg])} 段 | holdout_gain={len(ho_f[fg])} 段")
             for seg in fit_f[fg] + val_f[fg] + ho_f[fg]:

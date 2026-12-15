@@ -434,7 +434,7 @@
   <div class="brand">
     <div class="brand-mark">R3</div>
     <div>
-      <div class="brand-title">REVO3-Unified-SysID v1.3.2 引导上位机</div>
+      <div class="brand-title">REVO3-Unified-SysID v1.3.3 引导上位机</div>
       <div class="brand-sub">BrainCo REVO3 Ultra21 · 21 自由度电-机融合辨识 · MuJoCo / Isaac Lab 真 SI 资产与后验 DR 导出</div>
     </div>
   </div>
@@ -495,7 +495,7 @@
 
       <div id="demo-banner" class="banner info">
         💡 <b>两条使用路径：</b>
-        ① <b>只想直接用仿真资产</b>：点右上角「直接导出预辨识资产」，即可一键生成并下载 v1.3.2 独立 MuJoCo + Isaac Lab + 后验 DR 资产包（实机未见增益留出 <code>0.312°</code> / 80 Hz <code>0.401°</code> · 基准集 <code>1.018°</code>）；
+        ① <b>只想直接用仿真资产</b>：点右上角「直接导出预辨识资产」，即可一键生成并下载 v1.3.3 独立 MuJoCo + Isaac Lab + 后验 DR 资产包（实机未见增益留出 <code>0.312°</code> / 80 Hz <code>0.401°</code> · 基准集 <code>1.018°</code>）；
         ② <b>想标定自己手里的 REVO3</b>：点击「下一步：连接与体检」，按向导完成 50 Hz 安全采数、三阶段辨识与资产导出。
       </div>
 
@@ -638,7 +638,7 @@
     <div class="card">
       <div class="card-head">
         <div>
-          <h2 class="card-title">Step 4 · 一键全手 21 关节融合辨识（v1.3.2 三阶段并行混合引擎）</h2>
+          <h2 class="card-title">Step 4 · 一键全手 21 关节融合辨识（v1.3.3 三阶段并行混合引擎）</h2>
           <p class="card-sub">自动依次执行：Stage A 双相位电学环 → Stage B1 真 SI 逆动力学初值 → Stage B2 串联链 CMA-ES + 耦合高斯牛顿与拉普拉斯 DR → Stage C 门控残差与双引擎资产导出。</p>
         </div>
         <div class="btn-row">
@@ -709,7 +709,7 @@
       <div class="card-head">
         <div>
           <h2 class="card-title">Step 5 · 导出与下载 MuJoCo + Isaac Lab + 后验 DR 资产</h2>
-          <p class="card-sub">可选用刚刚辨识的新模型，或直接使用内置 <code>v1.3.2</code> 预辨识右手模型（实机留出 <code>0.312°</code> / 80 Hz <code>0.401°</code> · 基准集 <code>1.018°</code>），一键打包下载。</p>
+          <p class="card-sub">可选用刚刚辨识的新模型，或直接使用内置 <code>v1.3.3</code> 预辨识右手模型（实机留出 <code>0.312°</code> / 80 Hz <code>0.401°</code> · 基准集 <code>1.018°</code>），一键打包下载。</p>
         </div>
         <div class="btn-row">
           <button class="btn primary" id="btn-export" onclick="runExport()">📦 生成 MuJoCo + Isaac Lab 资产</button>
@@ -1138,20 +1138,25 @@ function onSelectDataset() {
   if (v) document.getElementById("inp-fit-dataset").value = v;
 }
 
+function numOrDefault(id, defVal) {
+  const raw = document.getElementById(id).value.trim();
+  return raw === "" ? defVal : Number(raw);
+}
+
 async function runFit() {
   const dataset = document.getElementById("inp-fit-dataset").value.trim();
   if (!dataset) {
-    alert("请先选择或填写包含 manifest.json 的数据集目录！");
+    alert("请先选择或填写包含 manifest.json / feedback.npz / .npz 的数据集路径！");
     return;
   }
   try {
     await apiPost("/api/fit", {
       dataset,
       out: document.getElementById("inp-fit-out").value.trim() || null,
-      cma_gens: Number(document.getElementById("inp-cma-gens").value || 12),
-      gn_nfev: Number(document.getElementById("inp-gn-nfev").value || 6),
-      kp_cmd: Number(document.getElementById("inp-fit-kp").value || 2.0),
-      kd_cmd: Number(document.getElementById("inp-fit-kd").value || 0.2),
+      cma_gens: numOrDefault("inp-cma-gens", 12),
+      gn_nfev: numOrDefault("inp-gn-nfev", 6),
+      kp_cmd: numOrDefault("inp-fit-kp", 2.0),
+      kd_cmd: numOrDefault("inp-fit-kd", 0.2),
       standalone: document.getElementById("chk-fit-standalone").checked,
     });
     document.getElementById("fit-progress-wrap").style.display = "block";
@@ -1167,11 +1172,11 @@ async function runExport() {
   btn.disabled = true;
   btn.textContent = "导出中...";
   try {
-    const kp = Number(document.getElementById("inp-exp-kp").value || 2.0);
-    const kd = Number(document.getElementById("inp-exp-kd").value || 0.2);
-    const sim_dt = Number(document.getElementById("inp-exp-dt").value || 0.002);
+    const kp = numOrDefault("inp-exp-kp", 2.0);
+    const kd = numOrDefault("inp-exp-kd", 0.2);
+    const sim_dt = numOrDefault("inp-exp-dt", 0.002);
     const standalone = document.getElementById("chk-exp-standalone").checked;
-    const dr_num_envs = Number(document.getElementById("inp-exp-dr").value || 0);
+    const dr_num_envs = numOrDefault("inp-exp-dr", 0);
     const data = await apiPost("/api/export", {
       config: document.getElementById("sel-model").value || null,
       out: document.getElementById("inp-exp-out").value.trim() || null,
@@ -1258,17 +1263,21 @@ function handleJobEvent(job) {
     document.getElementById("fit-pct").textContent = `${job.progress}%`;
     document.getElementById("fit-fill").style.width = `${job.progress}%`;
     document.getElementById("btn-stop-fit").style.display = running ? "inline-flex" : "none";
-    if (!running && job.status === "succeeded" && job.result) {
-      document.getElementById("fit-result-box").style.display = "block";
-      const s = job.result.summary || {};
-      if (Array.isArray(s.metric_labels) && s.metric_labels.length === 2) {
-        document.getElementById("fit-val-label").textContent = s.metric_labels[0];
-        document.getElementById("fit-ho-label").textContent = s.metric_labels[1];
+    if (!running) {
+      if (job.status === "succeeded" && job.result) {
+        document.getElementById("fit-result-box").style.display = "block";
+        const s = job.result.summary || {};
+        if (Array.isArray(s.metric_labels) && s.metric_labels.length === 2) {
+          document.getElementById("fit-val-label").textContent = s.metric_labels[0];
+          document.getElementById("fit-ho-label").textContent = s.metric_labels[1];
+        }
+        document.getElementById("fit-val-rmse").textContent = s.val_all_rmse_deg != null ? `${Number(s.val_all_rmse_deg).toFixed(3)}°` : "—";
+        document.getElementById("fit-ho-rmse").textContent = s.heldout_all_rmse_deg != null ? `${Number(s.heldout_all_rmse_deg).toFixed(3)}°` : "—";
+        document.getElementById("fit-outdir").textContent = job.result.out_dir || "";
+        markStepDone(4);
+      } else if (job.status !== "succeeded") {
+        document.getElementById("fit-stage").textContent = `❌ 辨识未完成（${job.stage || job.status}），请查看下方实时日志控制台`;
       }
-      document.getElementById("fit-val-rmse").textContent = s.val_all_rmse_deg != null ? `${Number(s.val_all_rmse_deg).toFixed(3)}°` : "—";
-      document.getElementById("fit-ho-rmse").textContent = s.heldout_all_rmse_deg != null ? `${Number(s.heldout_all_rmse_deg).toFixed(3)}°` : "—";
-      document.getElementById("fit-outdir").textContent = job.result.out_dir || "";
-      markStepDone(4);
       refreshState();
     }
   }

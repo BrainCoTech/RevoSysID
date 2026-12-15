@@ -332,8 +332,16 @@ class LiveGreyBoxStepper:
             kp_eff = vm.imp_kp + k_tan
             self.model.actuator_gainprm[aids, 0] = kp_eff
             self.model.actuator_biasprm[aids, 1] = -kp_eff
+            dq_mot = dq.copy()
+            if vm.diff_global_ids is not None:
+                g0, g1 = vm.diff_global_ids
+                dq_mot[[g0, g1]] = self._thumb_T @ dq[[g0, g1]]
+            fric_comp = vm.imp_fric * np.tanh(dq_mot / np.maximum(vm.v_smooth, 1e-3))
+            if vm.diff_global_ids is not None:
+                g0, g1 = vm.diff_global_ids
+                fric_comp[[g0, g1]] = self._thumb_T.T @ fric_comp[[g0, g1]]
             self.data.ctrl[aids] = (
-                tau_act + tau_quad + vm.imp_fric * np.tanh(dq / 0.05) + kp_eff * q + vm.imp_kd * dq
+                tau_act + tau_quad + fric_comp + kp_eff * q + vm.imp_kd * dq
             ) / np.maximum(kp_eff, 1e-6)
             mujoco.mj_step(self.model, self.data)
 
@@ -2075,7 +2083,7 @@ def launch_qt_gui(
     config: str | None = None,
     work_root: str | Path | None = None,
 ) -> int:
-    ensure_mujoco_gl_env()
+    ensure_mujoco_gl_env(warn_missing_xcb=True)
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("REVO3-Unified-SysID")
     app.setApplicationVersion(__version__)

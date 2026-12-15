@@ -108,14 +108,23 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     try:
+        sid = 127 if args.slave_id is None else int(args.slave_id)
         if args.action == "scan":
+            if args.slave_id is not None and not (1 <= sid <= 247):
+                raise ValueError("slave_id must be a Modbus unicast address (1–247)")
             res = asyncio.run(_do_scan(args.port, args.slave_id))
         elif args.action == "status":
-            res = asyncio.run(_do_status(args.port, args.slave_id or 127, args.serial))
+            if not (1 <= sid <= 247):
+                raise ValueError("slave_id must be a Modbus unicast address (1–247)")
+            res = asyncio.run(_do_status(args.port, sid, args.serial))
         elif args.action == "estop":
-            res = asyncio.run(_do_estop(args.port, args.slave_id or 127, args.serial))
+            if not (1 <= sid <= 247):
+                raise ValueError("slave_id must be a Modbus unicast address (1–247)")
+            res = asyncio.run(_do_estop(args.port, sid, args.serial))
         elif args.action == "recover":
-            res = asyncio.run(_do_recover(args.port, args.slave_id or 127, args.serial))
+            if not (1 <= sid <= 247):
+                raise ValueError("slave_id must be a Modbus unicast address (1–247)")
+            res = asyncio.run(_do_recover(args.port, sid, args.serial))
         else:
             res = dict(ok=False, error=f"unknown action {args.action}")
     except Exception as exc:

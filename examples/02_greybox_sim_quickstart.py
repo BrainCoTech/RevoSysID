@@ -53,7 +53,7 @@ def main() -> None:
     ms_12 = (time.perf_counter() - t0) * 1e3
 
     gap_deg = float(np.rad2deg(np.sqrt(np.mean((q_12ms - q_2ms) ** 2))))
-    print("=== REVO3-Unified-SysID v1.2.0 灰盒闭环仿真结果 ===")
+    print("=== REVO3-Unified-SysID v1.3.3 灰盒闭环仿真结果 ===")
     print(f"  dt =  2.0 ms (500 Hz): 耗时 {ms_2:6.2f} ms | 拇指 CMP 峰值电流 = {np.max(np.abs(cur_2ms[:, i_cmp])):.3f} A")
     print(f"  dt = 12.5 ms ( 80 Hz): 耗时 {ms_12:6.2f} ms | 与 2 ms 步长全手 RMS 偏差仅 {gap_deg:.3f}°（全步长数值稳定）")
     print(f"  食指 PIP 峰值角速度  : {np.rad2deg(np.max(np.abs(dq_2ms[:, i_pip]))):.1f} deg/s")

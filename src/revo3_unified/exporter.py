@@ -100,6 +100,10 @@ def export_mujoco_xml(
       - `thumb_ctrl_space="tendon"`: `ctrl[4]` and `ctrl[5]` drive `thumb_diff_0` and `thumb_diff_1`
         directly in 45-deg tendon coordinates (`ctrl[6..20]` remain 1:1 aligned with joints `6..20`).
     """
+    if not (math.isfinite(sim_dt) and sim_dt > 0.0):
+        raise ValueError(f"sim_dt must be finite and positive, got {sim_dt}")
+    if not (math.isfinite(kp_cmd) and kp_cmd >= 0.0 and math.isfinite(kd_cmd) and kd_cmd >= 0.0):
+        raise ValueError(f"kp_cmd and kd_cmd must be finite and nonnegative, got kp={kp_cmd}, kd={kd_cmd}")
     if thumb_ctrl_space not in ("joint", "tendon"):
         raise ValueError(f"thumb_ctrl_space must be 'joint' or 'tendon', got {thumb_ctrl_space!r}")
 
@@ -240,6 +244,10 @@ def compute_isaaclab_si_params(
     sim_dt: float = 0.002,
 ) -> dict[str, Any]:
     """Compute true SI (`N*m`, `kg*m^2`, `N*m/rad`) 21-DoF Isaac Lab / PhysX actuator parameter map."""
+    if not (math.isfinite(sim_dt) and sim_dt > 0.0):
+        raise ValueError(f"sim_dt must be finite and positive, got {sim_dt}")
+    if not (math.isfinite(kp_cmd) and kp_cmd >= 0.0 and math.isfinite(kd_cmd) and kd_cmd >= 0.0):
+        raise ValueError(f"kp_cmd and kd_cmd must be finite and nonnegative, got kp={kp_cmd}, kd={kd_cmd}")
     payload: dict[str, Any] = {
         "format": "revo3-unified-fusion-isaaclab-si-v2",
         "side": config.side,
@@ -606,6 +614,11 @@ def distill_native_xml_params(
     """
     import tempfile
 
+    if not (math.isfinite(sim_dt) and sim_dt > 0.0):
+        raise ValueError(f"sim_dt must be finite and positive, got {sim_dt}")
+    if not (math.isfinite(kp_cmd) and kp_cmd >= 0.0 and math.isfinite(kd_cmd) and kd_cmd >= 0.0):
+        raise ValueError(f"kp_cmd and kd_cmd must be finite and nonnegative, got kp={kp_cmd}, kd={kd_cmd}")
+
     # 1. Build a rich 4.0s multi-regime synthetic reference trajectory (chirp + fast large step + fine step)
     t_cmd = np.arange(200, dtype=np.float64) * 0.02  # 4.0 s @ 50 Hz
     n_c = len(t_cmd)
@@ -739,8 +752,8 @@ def distill_native_xml_params(
             kp_v, kd_v, ef_v, fr_v = _apply_td(u_best)
             for jn, pj in ((THUMB_DIFF_PAIR[0], p0), (THUMB_DIFF_PAIR[1], p1)):
                 dm = {
-                    "stiffness_nm_per_rad": kp_v * (2.0 / kp_cmd),
-                    "damping_nms_per_rad": kd_v * (0.2 / kd_cmd),
+                    "stiffness_nm_per_rad": (kp_v * (2.0 / kp_cmd)) if kp_cmd > 1e-9 else (2.0 * pj.k_t_nm_per_a * pj.c_p_a_per_unit_rad),
+                    "damping_nms_per_rad": (kd_v * (0.2 / kd_cmd)) if kd_cmd > 1e-9 else (0.2 * pj.k_t_nm_per_a * pj.c_d_a_per_unit_rads),
                     "frictionloss_nm": fr_v,
                     "effort_limit_peak_nm": ef_v,
                     "jnt_stiffness_nm_per_rad": float(pj.k_elast_nm_per_rad),
@@ -791,8 +804,8 @@ def distill_native_xml_params(
             u_best = np.clip(res.x, [b[0] for b in bnds], [b[1] for b in bnds]) if res.fun < l_before else u_init
             kp_v, kd_v, ef_v, fr_v, ks_v = _apply_1(u_best)
             dm = {
-                "stiffness_nm_per_rad": kp_v * (2.0 / kp_cmd),
-                "damping_nms_per_rad": kd_v * (0.2 / kd_cmd),
+                "stiffness_nm_per_rad": (kp_v * (2.0 / kp_cmd)) if kp_cmd > 1e-9 else (2.0 * pj.k_t_nm_per_a * pj.c_p_a_per_unit_rad),
+                "damping_nms_per_rad": (kd_v * (0.2 / kd_cmd)) if kd_cmd > 1e-9 else (0.2 * pj.k_t_nm_per_a * pj.c_d_a_per_unit_rads),
                 "frictionloss_nm": fr_v,
                 "effort_limit_peak_nm": ef_v,
                 "jnt_stiffness_nm_per_rad": ks_v,

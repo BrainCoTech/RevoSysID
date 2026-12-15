@@ -206,9 +206,12 @@ class UnifiedConfig:
         joints = {jn: UnifiedJointParams.from_dict(raw["joints"][jn]) for jn in jnames}
         known = {
             "schema", "side", "serial_number", "fit_mujoco_dt_s", "gravity",
-            "thumb_differential", "thumb_T", "joint_names", "joints", "posterior_dr",
+            "thumb_differential", "thumb_T", "joint_names", "joints", "posterior_dr", "metadata",
         }
-        meta = {k: v for k, v in raw.items() if k not in known}
+        meta: dict[str, Any] = {}
+        if isinstance(raw.get("metadata"), dict):
+            meta.update(raw["metadata"])
+        meta.update({k: v for k, v in raw.items() if k not in known})
         return cls(
             side=str(raw.get("side", "right")),
             serial_number=str(raw.get("serial_number", "unknown")),
@@ -1244,6 +1247,11 @@ class UnifiedPosteriorDR:
         seed: int | None = None,
     ) -> dict[str, np.ndarray]:
         """Sample `(num_envs, 21)` correlated SI dynamics + RS-485 bus delay jitter from the Laplace posterior."""
+        num_envs = int(num_envs)
+        if num_envs < 0:
+            raise ValueError(f"num_envs must be >= 0, got {num_envs}")
+        if not math.isfinite(sigma_scale) or sigma_scale < 0.0:
+            raise ValueError(f"sigma_scale must be finite and >= 0, got {sigma_scale}")
         rng = np.random.default_rng(seed)
         n_j = len(self.joint_names)
         keys = ("stiffness", "damping", "armature", "frictionloss", "effort_limit", "jnt_stiffness")
@@ -1267,6 +1275,8 @@ class UnifiedPosteriorDR:
             blk = self.config.posterior_dr.get(jn)
             if blk is not None and "chol_log6" in blk:
                 chol = np.asarray(blk["chol_log6"], dtype=np.float64)
+                if chol.shape != (6, 6) or not np.all(np.isfinite(chol)):
+                    raise ValueError(f"posterior_dr[{jn!r}]['chol_log6'] must be a finite (6, 6) matrix, got {chol.shape}")
                 z = np.clip(rng.standard_normal((num_envs, 6)), -2.5, 2.5)
                 draws = np.exp(base_vec[None, :] + float(sigma_scale) * (z @ chol.T))
             else:

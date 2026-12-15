@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import sys
+import tempfile
 
 
 def package_dir() -> Path:
@@ -41,6 +42,17 @@ def user_cache_dir(app_name: str = "revo3-unified-sysid") -> Path:
     return out
 
 
+def _is_dir_truly_writable(path: Path) -> bool:
+    """Verify write access via an atomic temp file (avoids Windows `os.access` false positives on Program Files)."""
+    try:
+        if not path.is_dir():
+            return False
+        with tempfile.NamedTemporaryFile(dir=str(path), prefix=".revo3_wprobe_", delete=True):
+            return True
+    except OSError:
+        return False
+
+
 def default_writable_work_root(explicit: Path | str | None = None) -> Path:
     """Return a writable workspace directory for captures/outputs/screenshots (AppImage & Program Files safe)."""
     if explicit is not None:
@@ -49,11 +61,15 @@ def default_writable_work_root(explicit: Path | str | None = None) -> Path:
         return p
     cwd = Path.cwd().resolve()
     cwd_s = cwd.as_posix()
-    if (
-        cwd == Path("/")
+    cwd_low = cwd_s.lower()
+    is_sys_dir = (
+        cwd == cwd.parent
         or cwd_s.startswith("/tmp/.mount_")
-        or not os.access(cwd, os.W_OK)
-    ):
+        or "/apptranslocation/" in cwd_low
+        or "/windows/system32" in cwd_low
+        or "/program files" in cwd_low
+    )
+    if is_sys_dir or not _is_dir_truly_writable(cwd):
         fb = (Path.home() / "RevoSysID_Workspace").resolve()
         fb.mkdir(parents=True, exist_ok=True)
         return fb

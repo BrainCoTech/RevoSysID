@@ -357,3 +357,142 @@ def test_qt_dataset_sync_pan_and_dirty_cache(tmp_path: Path, monkeypatch: pytest
     finally:
         win.close()
         app.processEvents()
+
+
+def test_v133_security_safety_and_numerical_guards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Adversarial regression suite covering sandbox isolation, plan SHA-256, slave_id=0, kd=0 distill, and stiction parity."""
+    import json
+    import subprocess
+    import threading
+    import urllib.error
+    import urllib.request
+
+    from revo3_unified._hw_worker import main as hw_worker_main
+    from revo3_unified.collector import build_quintic_blend, verify_plans_dry_run
+    from revo3_unified.dynamics import UnifiedConfig, UnifiedPosteriorDR, UnifiedRevo3Model
+    from revo3_unified.exporter import distill_native_xml_params
+    from revo3_unified.gui_server import GuiAppState, _parse_slave_id, create_gui_server
+    from revo3_unified.model import build_model_index, compile_revo3_model
+    from revo3_unified.paths import default_plans_dir, default_pretrained_json, default_xml_path, repo_root
+
+    # 1. CWD == "/" must NOT bypass GuiAppState.is_allowed_path sandbox
+    monkeypatch.chdir("/")
+    st = GuiAppState(work_root=tmp_path)
+    assert st.is_allowed_path(tmp_path / "outputs" / "ok.json") is True
+    if os.name != "nt":
+        assert st.is_allowed_path(Path("/etc/hosts")) is False
+
+    # 2. HTTP /api/export & /api/fit reject paths outside workspace (403) and invalid slave_id=0 (400)
+    with pytest.raises(ValueError):
+        _parse_slave_id(0)
+    assert hw_worker_main(["status", "--slave-id", "0"]) == 1
+
+    srv, _ = create_gui_server("127.0.0.1", 0, work_root=tmp_path)
+    port = srv.server_address[1]
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        outside_dir = tmp_path.parent / f"outside_revo3_{os.getpid()}"
+        req_exp = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/export",
+            data=json.dumps({"out": str(outside_dir)}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as e_exp:
+            urllib.request.urlopen(req_exp, timeout=5)
+        assert e_exp.value.code == 403
+
+        req_sid = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/scan",
+            data=json.dumps({"slave_id": 0}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as e_sid:
+            urllib.request.urlopen(req_sid, timeout=5)
+        assert e_sid.value.code == 400
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    # 3. Bundled plans pass strict SHA-256 verification; tampered trajectory or missing sha256 or negative pair_start fails
+    rep = verify_plans_dry_run(default_plans_dir(), mode="quick")
+    assert rep["total_captures"] == 9
+
+    p_copy = tmp_path / "plans_copy"
+    p_copy.mkdir(parents=True)
+    for f in default_plans_dir().iterdir():
+        if f.is_file():
+            (p_copy / f.name).write_bytes(f.read_bytes())
+
+    p_c = p_copy / "plan_C_fingers_J00_J15.npz"
+    with np.load(p_c, allow_pickle=True) as z:
+        d = {k: z[k].copy() for k in z.files}
+    d["q"][:, 0] = 0.111
+    np.savez_compressed(p_c, **d)
+    with pytest.raises(ValueError, match="sha256"):
+        verify_plans_dry_run(p_copy, mode="quick")
+
+    sc_raw = json.loads((p_copy / "screen_report.json").read_text(encoding="utf-8"))
+    sc_raw["plan_C_fingers_J00_J15.npz"].pop("sha256", None)
+    (p_copy / "screen_report.json").write_text(json.dumps(sc_raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="sha256"):
+        verify_plans_dry_run(p_copy, mode="quick")
+
+    # 4. build_quintic_blend(duration_s=0.0) stays finite; distill_native_xml_params(kd_cmd=0.0) succeeds
+    qb, vb = build_quintic_blend(np.zeros(DOF), np.ones(DOF) * 0.15, 0.0, 50.0)
+    assert np.all(np.isfinite(qb)) and np.all(np.isfinite(vb))
+
+    cfg = UnifiedConfig.load(default_pretrained_json())
+    dm_kd0 = distill_native_xml_params(cfg, kp_cmd=2.0, kd_cmd=0.0, sim_dt=0.002)
+    assert len(dm_kd0) == DOF and all(np.isfinite(v["damping_nms_per_rad"]) for v in dm_kd0.values())
+
+    # 5. Nested metadata compatibility & PosteriorDR validation
+    nested_raw = cfg.to_dict()
+    nested_raw["metadata"] = {"custom_nested_flag": 99}
+    cfg_re = UnifiedConfig.from_dict(nested_raw)
+    assert cfg_re.metadata.get("custom_nested_flag") == 99
+    cfg_bad = UnifiedConfig.from_dict(cfg.to_dict())
+    cfg_bad.posterior_dr[cfg_bad.joint_names[0]] = {"chol_log6": [[1.0, 0.0], [0.0, 1.0]]}
+    with pytest.raises(ValueError, match="chol_log6"):
+        UnifiedPosteriorDR(cfg_bad).sample_envs(4)
+
+    # 6. LiveGreyBoxStepper near-threshold static stiction parity & example 05 raw feedback.npz check
+    fb_dir = tmp_path / "raw_cap"
+    fb_dir.mkdir(parents=True)
+    n = 120
+    t_ns = np.arange(n, dtype=np.int64) * 20_000_000
+    qz = np.zeros((n, DOF))
+    np.savez_compressed(fb_dir / "feedback.npz", state_host_ns=t_ns, q=qz, q_cmd=qz, effort=qz)
+    ex05 = repo_root() / "examples" / "05_check_custom_dataset.py"
+    if ex05.is_file():
+        proc = subprocess.run([sys.executable, str(ex05), str(fb_dir / "feedback.npz")], capture_output=True, text=True)
+        assert proc.returncode == 0
+
+    if importlib_has_pyside6():
+        from revo3_unified.qt_gui import LiveGreyBoxStepper
+
+        cfg_clean = UnifiedConfig.load(default_pretrained_json())
+        stepper = LiveGreyBoxStepper(cfg_clean, dt=0.002)
+        stepper.reset(np.zeros(DOF))
+        q_target = np.zeros(DOF)
+        i_pip = cfg_clean.joint_names.index("right_index_PIP_joint")
+        q_target[i_pip] = 0.35
+        for _ in range(80):
+            q_st, _, _ = stepper.step_frame(q_target, np.zeros(DOF), kp_cmd=2.0, kd_cmd=0.2, substeps=1)
+
+        m_ref = compile_revo3_model(default_xml_path("right"), align_hw_limits=True, dt=0.002, gravity=cfg_clean.gravity)
+        idx_ref = build_model_index(m_ref, cfg_clean.joint_names)
+        vm_ref = UnifiedRevo3Model.from_config(cfg_clean)
+        # Causal step starting from 0.0 at t <= 0 so initial delay ring-buffer matches rollout_mujoco pre_val=0.0
+        tc = np.array([0.0, 0.002, 0.160], dtype=np.float64)
+        qc = np.vstack([np.zeros(DOF), q_target, q_target])
+        q_ref, _, _ = vm_ref.rollout_mujoco(m_ref, idx_ref, tc, qc, np.zeros_like(qc), 2.0, 0.2, tc, np.zeros(DOF), use_residual_head=True)
+        assert abs(float(np.rad2deg(q_st[i_pip] - q_ref[-1, i_pip]))) < 0.25
+
+
+def importlib_has_pyside6() -> bool:
+    import importlib.util
+
+    return importlib.util.find_spec("PySide6") is not None

@@ -155,6 +155,9 @@ def _build_linux_appimage(
         'set -euo pipefail\n'
         'HERE="$(dirname "$(readlink -f "${0}")")"\n'
         'export APPDIR="${HERE}"\n'
+        'if [[ -d "${HERE}/usr/bin/_internal" ]]; then\n'
+        '  export LD_LIBRARY_PATH="${HERE}/usr/bin/_internal:${LD_LIBRARY_PATH:-}"\n'
+        'fi\n'
         'exec "${HERE}/usr/bin/RevoSysID-Qt" "$@"\n',
         encoding="utf-8",
     )
@@ -315,7 +318,11 @@ def build_standalone_release(*, out_dir: Path, skip_smoke_test: bool = False, ke
             Path("/usr/lib/aarch64-linux-gnu/libxcb-cursor.so.0"),
         ):
             if xcb_cand.is_file():
-                pyi_cmd.extend(["--add-binary", f"{xcb_cand.resolve()}{sep}."])
+                xcb_real = xcb_cand.resolve()
+                pyi_cmd.extend([
+                    "--add-binary", f"{xcb_real}{sep}.",
+                    "--add-binary", f"{xcb_real}{sep}PySide6/Qt/lib",
+                ])
                 break
 
     for src_p, dst_rel in data_mappings:
@@ -385,7 +392,9 @@ def build_standalone_release(*, out_dir: Path, skip_smoke_test: bool = False, ke
     else:
         qt_sh = stage_root / "RevoSysID-Qt"
         qt_sh.write_text(
-            '#!/usr/bin/env bash\nset -euo pipefail\nDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\nexec "$DIR/bin/RevoSysID-Qt" "$@"\n',
+            '#!/usr/bin/env bash\nset -euo pipefail\nDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n'
+            'if [[ -d "$DIR/bin/_internal" ]]; then export LD_LIBRARY_PATH="$DIR/bin/_internal:${LD_LIBRARY_PATH:-}"; fi\n'
+            'exec "$DIR/bin/RevoSysID-Qt" "$@"\n',
             encoding="utf-8",
         )
         qt_sh.chmod(0o755)

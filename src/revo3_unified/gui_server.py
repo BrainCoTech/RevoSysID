@@ -57,6 +57,18 @@ _PROGRESS_COLLECT_RE = re.compile(r"\[(\d+)/(\d+)\]\s+(\S+)")
 _PROGRESS_GN_BLOCK_RE = re.compile(r"\[GN Block\s+(little|ring|middle|index|thumb_dist|thumb_diff)\s*\]")
 
 
+def _parse_slave_id(raw: object, default: int | None = 127) -> int | None:
+    """Strictly parse Modbus unicast slave ID (`1..247`); never coerce invalid `0` to `127`."""
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return default
+    if isinstance(raw, bool):
+        raise ValueError("slave_id must be an integer in 1..247")
+    sid = int(raw)
+    if not (1 <= sid <= 247):
+        raise ValueError(f"slave_id must be a Modbus unicast address (1..247), got {sid}")
+    return sid
+
+
 def _strict_bool(val: object, default: bool = False) -> bool:
     """Safely parse JSON boolean parameters; never coerce non-empty strings like 'false' to True."""
     if val is None:
@@ -469,7 +481,27 @@ class GuiAppState:
 
     def is_allowed_path(self, target: Path) -> bool:
         t = target.expanduser().resolve()
-        for root in (repo_root().resolve(), self.work_root.resolve(), Path.cwd().resolve()):
+        roots: list[Path] = [
+            repo_root().resolve(),
+            self.work_root.resolve(),
+            default_pretrained_dir().resolve(),
+            default_dataset_path().parent.resolve(),
+        ]
+        cwd = Path.cwd().resolve()
+        home_p = Path.home().resolve()
+        tmp_p = Path("/tmp").resolve() if os.name != "nt" else Path(os.environ.get("TEMP", "C:\\Temp")).resolve()
+        if (
+            cwd != cwd.parent
+            and cwd != home_p
+            and cwd != tmp_p
+            and not cwd.as_posix().startswith("/tmp/.mount_")
+        ):
+            roots.append(cwd)
+        elif cwd == home_p:
+            roots.extend([(home_p / "captures").resolve(), (home_p / "outputs").resolve()])
+        for root in roots:
+            if root == root.parent:
+                continue
             try:
                 t.relative_to(root)
                 return True
@@ -676,8 +708,7 @@ def _make_handler(state: GuiAppState):
                         self._send_json(dict(ok=False, error="当前正在实机采数中，串口已占用，请等待采数完成或先停止。"), 409)
                         return
                     port = body.get("port") or None
-                    slave_id = body.get("slave_id")
-                    slave_id = None if slave_id in (None, "") else int(slave_id)
+                    slave_id = _parse_slave_id(body.get("slave_id"), default=None)
                     state.log(f"正在扫描 RS-485 总线 (port={port or 'auto'}, slave_id={slave_id or 'all'})...")
                     with state._serial_lock:
                         res = _run_hw_worker("scan", port=port, slave_id=slave_id, timeout_s=30.0)
@@ -700,7 +731,8 @@ def _make_handler(state: GuiAppState):
                         self._send_json(dict(ok=False, error="当前正在实机采数中，已暂停状态读取以避免串口冲突。"), 409)
                         return
                     port = body.get("port") or state.selected_device.get("port") or None
-                    slave_id = int(body.get("slave_id") or state.selected_device.get("slave_id") or 127)
+                    def_sid = int(state.selected_device.get("slave_id") or 127)
+                    slave_id = int(_parse_slave_id(body.get("slave_id"), default=def_sid) or 127)
                     serial = body.get("serial") or state.selected_device.get("serial") or None
                     state.selected_device = dict(port=port, slave_id=slave_id, serial=serial)
 
@@ -725,7 +757,8 @@ def _make_handler(state: GuiAppState):
                     overall_ok = not want_hw
                     if want_hw and sdk_ok:
                         port = body.get("port") or state.selected_device.get("port") or None
-                        slave_id = int(body.get("slave_id") or state.selected_device.get("slave_id") or 127)
+                        def_sid = int(state.selected_device.get("slave_id") or 127)
+                        slave_id = int(_parse_slave_id(body.get("slave_id"), default=def_sid) or 127)
                         serial = body.get("serial") or state.selected_device.get("serial") or None
                         try:
                             with state._serial_lock:
@@ -754,7 +787,8 @@ def _make_handler(state: GuiAppState):
                         self._send_json(dict(ok=False, error="当前正在实机采数中，无法执行解除急停。"), 409)
                         return
                     port = body.get("port") or state.selected_device.get("port") or None
-                    slave_id = int(body.get("slave_id") or state.selected_device.get("slave_id") or 127)
+                    def_sid = int(state.selected_device.get("slave_id") or 127)
+                    slave_id = int(_parse_slave_id(body.get("slave_id"), default=def_sid) or 127)
                     serial = body.get("serial") or state.selected_device.get("serial") or None
                     with state._serial_lock:
                         hw_res = _run_hw_worker("recover", port=port, slave_id=slave_id, serial=serial, timeout_s=15.0)
@@ -772,9 +806,14 @@ def _make_handler(state: GuiAppState):
                     run_live = _strict_bool(body.get("run"), False)
                     recover_stop = _strict_bool(body.get("recover_stop"), False)
                     out_name = str(body.get("out") or f"captures/revo3_{mode}_{time.strftime('%Y%m%d_%H%M%S')}")
-                    out_path = Path(out_name)
+                    out_path = Path(out_name).expanduser()
                     if not out_path.is_absolute():
                         out_path = (state.work_root / out_path).resolve()
+                    else:
+                        out_path = out_path.resolve()
+                    if not state.is_allowed_path(out_path):
+                        self._send_json(dict(ok=False, error=f"输出目录超出允许的工作区范围: {out_path}"), 403)
+                        return
 
                     cmd = build_internal_module_cmd(
                         "revo3_unified",
@@ -784,7 +823,8 @@ def _make_handler(state: GuiAppState):
                         unbuffered=True,
                     )
                     port = body.get("port") or state.selected_device.get("port")
-                    slave_id = body.get("slave_id") or state.selected_device.get("slave_id") or 127
+                    def_sid = int(state.selected_device.get("slave_id") or 127)
+                    slave_id = _parse_slave_id(body.get("slave_id"), default=def_sid)
                     serial = body.get("serial") or state.selected_device.get("serial")
                     if port:
                         cmd.extend(["--port", str(port)])
@@ -812,17 +852,34 @@ def _make_handler(state: GuiAppState):
                     return
 
                 if path == "/api/fit":
-                    dataset = str(body.get("dataset") or state.last_dataset or default_dataset_path()).strip()
+                    dataset_raw = str(body.get("dataset") or state.last_dataset or default_dataset_path()).strip()
+                    ds_p = Path(dataset_raw).expanduser()
+                    if not ds_p.is_absolute():
+                        ds_p = (state.work_root / ds_p).resolve()
+                    else:
+                        ds_p = ds_p.resolve()
+                    if not state.is_allowed_path(ds_p):
+                        self._send_json(dict(ok=False, error=f"数据集路径超出允许的工作区范围: {ds_p}"), 403)
+                        return
+                    dataset = str(ds_p)
+
                     out_name = str(body.get("out") or f"outputs/revo3_fit_{time.strftime('%Y%m%d_%H%M%S')}")
-                    out_path = Path(out_name)
+                    out_path = Path(out_name).expanduser()
                     if not out_path.is_absolute():
                         out_path = (state.work_root / out_path).resolve()
+                    else:
+                        out_path = out_path.resolve()
+                    if not state.is_allowed_path(out_path):
+                        self._send_json(dict(ok=False, error=f"输出目录超出允许的工作区范围: {out_path}"), 403)
+                        return
 
                     cma_gens = int(body.get("cma_gens", 12))
                     gn_nfev = int(body.get("gn_nfev", 6))
-                    kp_cmd = float(body.get("kp_cmd", 2.0))
-                    kd_cmd = float(body.get("kd_cmd", 0.2))
-                    sim_dt = float(body.get("sim_dt", 0.002))
+                    kp_cmd = float(2.0 if body.get("kp_cmd") in (None, "") else body.get("kp_cmd"))
+                    kd_cmd = float(0.2 if body.get("kd_cmd") in (None, "") else body.get("kd_cmd"))
+                    sim_dt = float(0.002 if body.get("sim_dt") in (None, "") else body.get("sim_dt"))
+                    if cma_gens < 1 or gn_nfev < 1 or kp_cmd < 0 or kd_cmd < 0 or sim_dt <= 0:
+                        raise ValueError("cma_gens/gn_nfev must be >= 1, kp_cmd/kd_cmd >= 0, and sim_dt > 0")
                     standalone = _strict_bool(body.get("standalone"), True)
 
                     cmd = build_internal_module_cmd(
@@ -874,17 +931,29 @@ def _make_handler(state: GuiAppState):
                     return
 
                 if path == "/api/export":
-                    cfg_path = Path(str(body.get("config") or default_pretrained_json())).expanduser().resolve()
+                    cfg_raw = str(body.get("config") or default_pretrained_json())
+                    cfg_p = Path(cfg_raw).expanduser()
+                    cfg_path = ((state.work_root / cfg_p) if not cfg_p.is_absolute() else cfg_p).resolve()
+                    if not state.is_allowed_path(cfg_path) or not cfg_path.is_file():
+                        self._send_json(dict(ok=False, error=f"模型配置文件不存在或超出工作区范围: {cfg_path}"), 403)
+                        return
                     out_name = str(body.get("out") or f"outputs/revo3_assets_{time.strftime('%Y%m%d_%H%M%S')}")
-                    out_path = Path(out_name)
+                    out_path = Path(out_name).expanduser()
                     if not out_path.is_absolute():
                         out_path = (state.work_root / out_path).resolve()
+                    else:
+                        out_path = out_path.resolve()
+                    if not state.is_allowed_path(out_path):
+                        self._send_json(dict(ok=False, error=f"导出目录超出允许的工作区范围: {out_path}"), 403)
+                        return
 
-                    kp_cmd = float(body.get("kp_cmd", 2.0))
-                    kd_cmd = float(body.get("kd_cmd", 0.2))
-                    sim_dt = float(body.get("sim_dt", 0.002))
+                    kp_cmd = float(2.0 if body.get("kp_cmd") in (None, "") else body.get("kp_cmd"))
+                    kd_cmd = float(0.2 if body.get("kd_cmd") in (None, "") else body.get("kd_cmd"))
+                    sim_dt = float(0.002 if body.get("sim_dt") in (None, "") else body.get("sim_dt"))
                     standalone = _strict_bool(body.get("standalone"), True)
-                    dr_envs = int(body.get("dr_num_envs", 1024))
+                    dr_envs = int(0 if body.get("dr_num_envs") in (None, "") else body.get("dr_num_envs"))
+                    if kp_cmd < 0 or kd_cmd < 0 or sim_dt <= 0 or dr_envs < 0:
+                        raise ValueError("kp_cmd/kd_cmd/dr_num_envs must be >= 0 and sim_dt > 0")
 
                     cfg = UnifiedConfig.load(cfg_path)
                     exported = export_all_assets(
@@ -913,6 +982,9 @@ def _make_handler(state: GuiAppState):
                     return
 
                 self._send_json(dict(error="unknown endpoint"), 404)
+            except ValueError as exc:
+                state.log(f"参数错误 ({path}): {exc}", level="warn")
+                self._send_json(dict(ok=False, error=str(exc)), 400)
             except Exception as exc:
                 state.log(f"操作失败 ({path}): {exc}", level="error")
                 self._send_json(dict(ok=False, error=str(exc)), 500)

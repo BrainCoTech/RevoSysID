@@ -12,6 +12,7 @@ import asyncio
 import datetime as dt
 import hashlib
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -63,10 +64,15 @@ def smooth5_rate(u: np.ndarray) -> np.ndarray:
 
 
 def build_quintic_blend(q_start: np.ndarray, q_end: np.ndarray, duration_s: float, rate_hz: float):
-    n = max(2, int(round(duration_s * rate_hz)))
+    if not math.isfinite(rate_hz) or rate_hz <= 0:
+        raise ValueError(f"rate_hz must be finite and positive, got {rate_hz}")
+    if not math.isfinite(duration_s) or duration_s < 0:
+        raise ValueError(f"duration_s must be finite and nonnegative, got {duration_s}")
+    dur = max(float(duration_s), 1.0 / float(rate_hz))
+    n = max(2, int(round(dur * rate_hz)))
     u = np.arange(n, dtype=float) / (n - 1)
     s = smooth5(u)[:, None]
-    ds = smooth5_rate(u)[:, None] / duration_s
+    ds = smooth5_rate(u)[:, None] / dur
     q = q_start[None, :] + s * (q_end - q_start)[None, :]
     v = ds * (q_end - q_start)[None, :]
     return q, v
@@ -108,18 +114,24 @@ def verify_plans_dry_run(plans_dir: Path | str | None = None, *, mode: str = "fu
             v = np.asarray(z["v"], dtype=np.float64) if "v" in z else None
             rate_hz = float(z["rate_hz"]) if "rate_hz" in z else 50.0
             pair_start = int(z["pair_start"]) if "pair_start" in z else 0
-        q_exc = q[pair_start:]
-        if q.ndim != 2 or q.shape[1] != DOF or len(q_exc) == 0 or not np.all(np.isfinite(q)):
+        if not math.isfinite(rate_hz) or rate_hz <= 0.0:
+            raise ValueError(f"Plan {pfile.name} rate_hz must be finite and positive, got {rate_hz}")
+        if q.ndim != 2 or q.shape[1] != DOF or len(q) == 0 or not np.all(np.isfinite(q)):
             raise ValueError(f"Plan {pfile.name} must be a non-empty finite (N, {DOF}) array")
+        if pair_start < 0 or pair_start >= len(q):
+            raise ValueError(f"Plan {pfile.name} pair_start ({pair_start}) out of bounds for length {len(q)}")
+        q_exc = q[pair_start:]
         if v is not None and (v.shape != q.shape or not np.all(np.isfinite(v))):
             raise ValueError(f"Plan {pfile.name} velocity array 'v' must match 'q' shape and be finite")
         within_limits = bool(np.all(q >= lows[None, :] - tol) and np.all(q <= highs[None, :] + tol))
         if not within_limits:
             raise ValueError(f"Plan {pfile.name} exceeds REVO3 firmware joint limits HW_LIMITS_DEG!")
         sc_entry = screen_data.get(pfile.name, {})
+        if not isinstance(sc_entry, dict):
+            raise ValueError(f"Plan {pfile.name} missing valid collision screen entry in {screen_path}")
         expected_sha = sc_entry.get("sha256")
-        if expected_sha is not None and (not isinstance(expected_sha, str) or not expected_sha or not full_sha.startswith(expected_sha)):
-            raise ValueError(f"Plan {pfile.name} sha256 mismatch vs screen_report.json ({sha} vs {expected_sha})")
+        if not isinstance(expected_sha, str) or len(expected_sha) < 12 or not full_sha.startswith(expected_sha):
+            raise ValueError(f"Plan {pfile.name} missing or mismatched sha256 vs screen_report.json ({sha} vs {expected_sha!r})")
         screen_ok = bool(
             sc_entry.get("passed") is True
             and not sc_entry.get("blocked")
@@ -189,9 +201,6 @@ async def collect_plan(
         screen_entry = sc.get(plan_path.name)
         if not isinstance(screen_entry, dict) or (screen_entry.get("passed") is not True) or screen_entry.get("blocked"):
             raise RuntimeError(f"Plan {plan_path.name} did NOT pass collision screen {sp}")
-        exp_sha = screen_entry.get("sha256")
-        if exp_sha is not None and (not isinstance(exp_sha, str) or not exp_sha or not plan_sha.startswith(exp_sha)):
-            raise ValueError(f"Plan {plan_path.name} sha256 mismatch vs screen_report.json ({plan_sha[:12]} vs {exp_sha})")
 
     with np.load(plan_path, allow_pickle=True) as z:
         q_ref = np.asarray(z["q"], dtype=float)
@@ -201,22 +210,34 @@ async def collect_plan(
         rate_hz = float(z["rate_hz"]) if "rate_hz" in z else 50.0
         pair_start = int(z["pair_start"]) if "pair_start" in z else 0
 
+    if not math.isfinite(rate_hz) or rate_hz <= 0.0:
+        raise ValueError(f"Plan {plan_path.name} rate_hz must be finite and positive, got {rate_hz}")
     hw_lo = np.deg2rad([HW_LIMITS_DEG[n][0] for n in SDK_JOINT_NAMES])
     hw_hi = np.deg2rad([HW_LIMITS_DEG[n][1] for n in SDK_JOINT_NAMES])
     tol_pre = np.deg2rad(0.5)
     if (
         q_ref.ndim != 2
         or q_ref.shape[1] != DOF
+        or pair_start < 0
         or len(q_ref) <= pair_start
         or not np.all(np.isfinite(q_ref))
         or v_ref.shape != q_ref.shape
         or not np.all(np.isfinite(v_ref))
+        or len(splits) != len(q_ref)
+        or len(stages) != len(q_ref)
     ):
-        raise ValueError(f"Plan {plan_path.name} has invalid shape or non-finite position/velocity targets")
+        raise ValueError(f"Plan {plan_path.name} has invalid shape, metadata length, or non-finite position/velocity targets")
     if np.any(q_ref < hw_lo[None, :] - tol_pre) or np.any(q_ref > hw_hi[None, :] + tol_pre):
         raise ValueError(f"Plan {plan_path.name} exceeds canonical HW_LIMITS_DEG before arming!")
-    if screen_entry is not None and int(screen_entry.get("checked", -1)) != (len(q_ref) - pair_start):
-        raise RuntimeError(f"Plan {plan_path.name} frame count does not match collision screen checked count")
+    if screen_entry is not None:
+        exp_sha = screen_entry.get("sha256")
+        if not allow_unscreened:
+            if not isinstance(exp_sha, str) or len(exp_sha) < 12 or not plan_sha.startswith(exp_sha):
+                raise ValueError(f"Plan {plan_path.name} missing or mismatched sha256 vs screen_report.json ({plan_sha[:12]} vs {exp_sha!r})")
+        elif exp_sha is not None and (not isinstance(exp_sha, str) or not exp_sha or not plan_sha.startswith(exp_sha)):
+            raise ValueError(f"Plan {plan_path.name} sha256 mismatch vs screen_report.json ({plan_sha[:12]} vs {exp_sha})")
+        if int(screen_entry.get("checked", -1)) != (len(q_ref) - pair_start):
+            raise RuntimeError(f"Plan {plan_path.name} frame count does not match collision screen checked count")
 
     q_tr_pre = None
     if transition_npz is not None:
@@ -226,9 +247,6 @@ async def collect_plan(
         if sc:
             if not isinstance(tr_entry, dict) or (tr_entry.get("passed") is not True) or tr_entry.get("blocked"):
                 raise RuntimeError(f"Transition {tr_p.name} did NOT pass collision screen")
-            tr_exp_sha = tr_entry.get("sha256")
-            if tr_exp_sha is not None and (not isinstance(tr_exp_sha, str) or not tr_exp_sha or not tr_sha.startswith(tr_exp_sha)):
-                raise ValueError(f"Transition {tr_p.name} sha256 mismatch vs screen_report.json")
         with np.load(tr_p, allow_pickle=True) as tz:
             q_tr_pre = np.asarray(tz["q"], dtype=float)
             v_tr_pre = np.asarray(tz["v"], dtype=float) if "v" in tz else None
@@ -236,10 +254,17 @@ async def collect_plan(
             raise ValueError(f"Transition {tr_p.name} has invalid shape or non-finite position targets")
         if v_tr_pre is not None and (v_tr_pre.shape != q_tr_pre.shape or not np.all(np.isfinite(v_tr_pre))):
             raise ValueError(f"Transition {tr_p.name} has invalid or non-finite velocity targets")
-        if tr_entry is not None and int(tr_entry.get("checked", -1)) != len(q_tr_pre):
-            raise RuntimeError(f"Transition {tr_p.name} frame count does not match collision screen checked count")
         if np.any(q_tr_pre < hw_lo[None, :] - tol_pre) or np.any(q_tr_pre > hw_hi[None, :] + tol_pre):
             raise ValueError(f"Transition {tr_p.name} exceeds canonical HW_LIMITS_DEG before arming!")
+        if sc and tr_entry is not None:
+            tr_exp_sha = tr_entry.get("sha256")
+            if not allow_unscreened:
+                if not isinstance(tr_exp_sha, str) or len(tr_exp_sha) < 12 or not tr_sha.startswith(tr_exp_sha):
+                    raise ValueError(f"Transition {tr_p.name} missing or mismatched sha256 vs screen_report.json")
+            elif tr_exp_sha is not None and (not isinstance(tr_exp_sha, str) or not tr_exp_sha or not tr_sha.startswith(tr_exp_sha)):
+                raise ValueError(f"Transition {tr_p.name} sha256 mismatch vs screen_report.json")
+            if int(tr_entry.get("checked", -1)) != len(q_tr_pre):
+                raise RuntimeError(f"Transition {tr_p.name} frame count does not match collision screen checked count")
 
     print(f"Plan: {plan_path.name} (sha256={plan_sha[:12]}...)", flush=True)
     print(f"  Excitation frames: {len(q_ref) - pair_start} @ {rate_hz:.1f} Hz ({(len(q_ref) - pair_start)/rate_hz:.1f} s)", flush=True)

@@ -11,7 +11,7 @@ from typing import Sequence
 import xml.etree.ElementTree as ET
 
 
-def ensure_mujoco_gl_env() -> None:
+def ensure_mujoco_gl_env(*, warn_missing_xcb: bool = False) -> None:
     """Configure working OpenGL and Qt platform backends on Linux BEFORE `import mujoco` freezes `GLContext`."""
     if not sys.platform.startswith("linux"):
         return
@@ -22,11 +22,17 @@ def ensure_mujoco_gl_env() -> None:
             import ctypes.util
 
             meipass = getattr(sys, "_MEIPASS", "")
-            bundled_xcb = bool(meipass and (Path(meipass) / "libxcb-cursor.so.0").is_file())
+            bundled_xcb = bool(
+                meipass
+                and any(
+                    (Path(meipass) / rel / "libxcb-cursor.so.0").is_file()
+                    for rel in (".", "PySide6/Qt/lib")
+                )
+            )
             if not bundled_xcb and ctypes.util.find_library("xcb-cursor") is None:
                 if os.environ.get("WAYLAND_DISPLAY"):
                     os.environ["QT_QPA_PLATFORM"] = "wayland"
-                else:
+                elif warn_missing_xcb:
                     sys.stderr.write(
                         "[提示] 当前 Ubuntu 缺少 libxcb-cursor0 (Qt6 X11 依赖)，请执行一次: sudo apt install -y libxcb-cursor0\n"
                     )

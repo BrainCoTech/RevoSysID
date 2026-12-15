@@ -2,26 +2,31 @@
   "plan_D_thumb_J16_J18.npz": {
     "passed": true,
     "checked": 2469,
-    "blocked": []
+    "blocked": [],
+    "sha256": "a9d205e66e2e4db1703082117391383eabaedfcb7c874fcf28174246e21112a4"
   },
   "plan_C_fingers_J00_J15.npz": {
     "passed": true,
     "checked": 2551,
-    "blocked": []
+    "blocked": [],
+    "sha256": "2feab9f6dedd0bc34b88f1ca6cc8bd83e4187003076aa15bb2c6f31afccb0f4e"
   },
   "transition_thumb_to_fingers.npz": {
     "passed": true,
     "checked": 300,
-    "blocked": []
+    "blocked": [],
+    "sha256": "93da5ed9a9c2cbe546350b8d359a0e4bb138436936b44a71b394e32273da44e1"
   },
   "plan_T_diff_unified.npz": {
     "passed": true,
     "checked": 4549,
-    "blocked": []
+    "blocked": [],
+    "sha256": "0ed4226594f6f8b3d0da24645baaf6aa874f6307111b454834f8c8493113e8d6"
   },
   "transition_fingers_to_thumb.npz": {
     "passed": true,
     "checked": 300,
-    "blocked": []
+    "blocked": [],
+    "sha256": "c48ef1211c454aedf90d16f039a95d05c58bf7971c56bef29438c7881463b60b"
   }
 }

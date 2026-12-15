@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# BrainCo REVO3-Unified-SysID v1.2.0 — 一键启动 5 步中文浏览器引导上位机
+# BrainCo REVO3-Unified-SysID v1.3.3 — 一键启动 5 步中文浏览器引导上位机
 #
 # 用法:
 #   ./start_gui.sh                     # 自动检测本机或 SSH 远程模式（默认端口 8765）
@@ -21,7 +21,7 @@ fi
 EXTRA_ARGS=()
 HAS_HOST=0
 for arg in "$@"; do
-  if [[ "$arg" == "--host" ]]; then
+  if [[ "$arg" == "--host" || "$arg" == --host=* ]]; then
     HAS_HOST=1
   fi
 done
