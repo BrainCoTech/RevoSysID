@@ -1,7 +1,7 @@
-# BrainCo REVO3 Ultra21 系统辨识、三维连通与仿真资产套件（Ubuntu AppImage / tar.gz & Windows 版 v1.3.4）
+# BrainCo REVO3 Ultra21 系统辨识、三维连通与仿真资产套件（Ubuntu AppImage / tar.gz & Windows 版 v1.3.5）
 
-> 面向 **Ubuntu 22.04 / 24.04（x86_64 / aarch64）** 与 **Windows 10 / 11（x64）** 的跨平台一体化交付套件（真机连接要求 **REVO3 控制器固件版本 ≥ 0.1.5**）。
-> 基于 BrainCo 官方 `RevoSysID v1.3.4` 统一电-机灰盒内核构建，集成 **PySide6 原生桌面端三维双姿态（期望轨迹 + 真机反馈）工作台**、**5 步中文 Web 引导上位机**、**RS-485 5Mbps 连通监控与强制急停回读链路**、**预编译多核 C 加速辨识引擎（Ubuntu `.so` / Windows `.dll`）**、**独立预标定 MuJoCo / Isaac Lab / OpenUSD 资产**与 **拉普拉斯后验域随机化（Posterior DR）**。
+> 面向 **Ubuntu 22.04 / 24.04（x86_64 / aarch64）** 与 **Windows 10 / 11（x64）** 的跨平台一体化交付套件（适用于 **21 自由度右手**；真机连接要求 **REVO3 控制器固件版本 ≥ 0.1.5**；左手模型、限位与采集轨迹暂不包含）。
+> 基于 BrainCo 官方 `RevoSysID v1.3.5` 统一电-机灰盒内核构建，集成 **PySide6 原生桌面端三维双姿态（期望轨迹 + 真机反馈）工作台**、**5 步中文 Web 引导上位机**、**RS-485 5Mbps 连通监控与强制急停回读链路**、**预编译多核 C 加速辨识引擎（Ubuntu `.so` / Windows `.dll`）**、**独立预标定 MuJoCo / Isaac Lab / OpenUSD 资产**与 **拉普拉斯后验域随机化（Posterior DR）**。
 
 ---
 
@@ -19,11 +19,12 @@
 ## 二、交付包目录结构
 
 ```text
-RevoSysID-Linux-v1.2.0/
+RevoSysID-Source-v1.3.5/
 ├── README.md                            # 使用说明（安装/仿真接入/真机采数/CLI/常见问题）
 ├── LICENSE                              # MIT 开源许可
-├── install.sh                           # Linux 一键安装脚本（支持 --sim-only / --with-hardware / --cn-mirror）
-├── start_gui.sh                         # 一键启动中文 5 步浏览器引导上位机（自动适配 SSH 远程服务器）
+├── install.sh / install.bat             # Linux / Windows 一键安装脚本（--sim-only / --with-hardware / --no-qt / --cn-mirror）
+├── start_qt_gui.sh / start_qt_gui.bat   # 一键启动 PySide6 原生桌面三维连通与双姿态工作台
+├── start_gui.sh / start_gui.bat         # 一键启动中文 5 步 Web 向导（默认仅监听 127.0.0.1，SSH 会话自动关闭浏览器）
 │
 ├── ready_to_use_assets/                 # 【开箱即用】预导出独立 MuJoCo + Isaac Lab + 后验 DR 资产包
 │   ├── revo3_right_unified.xml          #   MuJoCo 真 SI 闭环模型（含 45° 拇指差速肌腱，ctrl[0..20] 1:1 映射）
@@ -43,8 +44,8 @@ RevoSysID-Linux-v1.2.0/
 │   ├── 04_posterior_dr_rl.py            #   加载/动态采样拉普拉斯后验 DR 参数
 │   └── 05_check_custom_dataset.py       #   自定义真机数据格式预检（查维度/时间轴/rad/A 单位）
 │
-├── src/revo3_unified/                   # 核心源码（v1.2.0 物理引擎 + RS-485 安全采集 + Web 上位机）
-├── assets/ · plans/ · data/ · pretrained/ · tests/
+├── src/revo3_unified/                   # 核心源码（v1.3.5 物理引擎 + RS-485 安全采集 + Qt/Web 上位机）
+├── assets/ · plans/ · data/ · pretrained/ · packaging/ · tests/
 ```
 
 ---
@@ -54,8 +55,8 @@ RevoSysID-Linux-v1.2.0/
 **系统要求**：Ubuntu 22.04 / 24.04（x86_64 或 aarch64），Python ≥ 3.10，推荐安装 `gcc`（`sudo apt install -y build-essential`）以自动启用原生 C 加速核。
 
 ```bash
-tar -xzf RevoSysID-Linux-v1.2.0.tar.gz
-cd RevoSysID-Linux-v1.2.0
+tar -xzf RevoSysID-Source-v1.3.5.tar.gz
+cd RevoSysID-Source-v1.3.5
 
 # 1）纯仿真 / 离线辨识 / 资产导出（无需真机 SDK）
 ./install.sh --sim-only
@@ -66,6 +67,10 @@ cd RevoSysID-Linux-v1.2.0
 # 国内网络可追加 --cn-mirror 启用清华 PyPI 镜像加速：
 # ./install.sh --with-hardware --cn-mirror
 ```
+
+> **发行包说明**：
+> - 上述命令适用于 **源码包** `RevoSysID-Source-v1.3.5.tar.gz`（Windows 解压后在目录中执行 `install.bat --sim-only` 或 `install.bat --with-hardware`）。
+> - 若下载的是 **免安装独立桌面包**（`RevoSysID-Ubuntu-x86_64-v1.3.5.AppImage`、`RevoSysID-Ubuntu-x86_64-v1.3.5.tar.gz` 或 `RevoSysID-Windows-x86_64-v1.3.5.zip`），请按上方 **路径 O** 直接启动，无需运行 `install.sh` / `install.bat`。
 
 > **Linux 串口权限提示（仅连接真机时需要，一次性配置）**：
 > 若扫描串口报 `Permission denied: /dev/ttyUSB0`，执行以下命令后重新登录终端：
@@ -118,9 +123,11 @@ from isaaclab_revo3_cfg import (
 robot_cfg = make_revo3_delayed_pd_cfg(kp_cmd=2.0, kd_cmd=0.2, sim_dt=0.002)
 ```
 
+> 仅使用 MuJoCo XML 或 Isaac Lab `DelayedPD` / `Implicit` 模式时，拷贝整个 `ready_to_use_assets/` 目录即可；若启用 `make_revo3_unified_greybox_cfg` 完整灰盒执行器，还需在 Isaac Lab 对应的 Python 环境中进入本包根目录执行 `python -m pip install -e .`。
+
 ---
 
-## 五、真机采数、辨识与中文 Web 上位机（路径 B）
+## 五、真机采数、辨识与中文 Web 上位机（路径 C）
 
 ### 方式 1：浏览器 5 步中文引导上位机（最推荐）
 
@@ -158,16 +165,25 @@ revo3-unified sample-dr --config outputs/my_hand/revo3_right_unified.json --num-
 
 ---
 
-## 六、出厂预标定右手精度参考（真机未见测试集）
+## 六、出厂预标定右手精度参考（随包基准集）
 
-| 测试集 / 步长 | 位置 RMSE | 说明 |
-| :--- | :---: | :--- |
-| 五指未见宽频留出（`dt = 2 ms`） | **1.025°** | 原生纯 MuJoCo XML 导出仅 **1.039°** |
-| 大拇指 45° 差速耦合 `CMP / CMR`（`dt = 2 ms`） | **0.889°** | `CMP 0.904° / CMR 0.873°`，双电机正交 `<fixed>` 肌腱 |
-| OOD 快速阶跃（`dt = 2 ms`） | **0.918°** | 高动态冲击与限幅保护 |
-| OOD 高阻尼增益（`Kp=1.8, Kd=0.36`） | **1.375°** | 跨控制增益泛化能力 |
-| OOD 微幅回程差（齿隙） | **0.571°** | Play 滞环齿隙与 Stribeck 静摩擦 |
-| **80 Hz RL 粗步长（`dt = 12.5 ms`）** | **1.143°** | `IMPLICITFAST` 隐显分裂，跨步长稳定无发散 |
+下表对应随包出厂右手模型（序列号 `REVO3-UT2-R01`，[`ready_to_use_assets/revo3_right_unified.json`](./ready_to_use_assets/revo3_right_unified.json)）在随包多工况数据集 `data/revo3_right_multiregime_v2.npz` 上的关节位置 RMSE（°），与 [`ready_to_use_assets/benchmark_report.json`](./ready_to_use_assets/benchmark_report.json) 一致：
+
+| 测试集 / 评估模式 | `dt = 2 ms` | `dt = 12.5 ms`（80 Hz） | 说明 |
+| :--- | :---: | :---: | :--- |
+| 五指未见宽频留出（灰盒） | **1.018°** | **1.142°** | 同增益下留出的时间片段（`unseen_holdout_5finger`） |
+| 大拇指 45° 差速 `CMP / CMR`（灰盒） | **0.785°** | — | `thumb_holdout` 逐关节 `CMP 0.755° / CMR 0.815°`（RMS `0.786°`） |
+| OOD 快速阶跃（灰盒） | **0.897°** | **1.002°** | 高动态冲击与限幅保护（`unseen_ood_fast_steps`） |
+| OOD 高阻尼增益（灰盒） | **1.398°** | **1.562°** | `Kp=1.8, Kd=0.36` 跨控制增益泛化（`unseen_ood_damped_gain`） |
+| OOD 微幅回程差（灰盒） | **0.578°** | **0.610°** | Play 滞环齿隙与 Stribeck 静摩擦（`unseen_ood_backlash`） |
+| 原生 MuJoCo XML（含外部时延/速度前馈） | **0.963°** | **1.143°** | 五指留出集施加传输时延与速度前馈（`native_xml_delayed`） |
+| 原生 MuJoCo XML（无外部时延直接运行） | **1.710°** | **2.024°** | 五指留出集未施加外部时延（`native_xml_nodelay`） |
+
+可使用以下命令本地复核（换用新设备、重新拟合或更换数据集后误差会相应变化）：
+
+```bash
+revo3-unified eval --config pretrained/revo3_right_v1/revo3_right_unified.json --dataset data/revo3_right_multiregime_v2.npz --dts 0.002 0.0125 --compare-native-xml
+```
 
 ---
 

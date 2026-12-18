@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# BrainCo REVO3-Unified-SysID v1.3.4 — Linux 一键安装脚本 (Ubuntu 22.04 / 24.04)
+# BrainCo REVO3-Unified-SysID v1.3.5 — Linux 一键安装脚本 (Ubuntu 22.04 / 24.04)
 #
 # 用法:
 #   ./install.sh                    # 默认安装（含 PySide6 三维桌面工作台 + 仿真/离线辨识）
@@ -38,7 +38,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
 
 echo "================================================================"
-echo "  BrainCo REVO3-Unified-SysID v1.3.4 · Linux 安装向导"
+echo "  BrainCo REVO3-Unified-SysID v1.3.5 · Linux 安装向导"
 echo "  安装目录: $ROOT_DIR"
 echo "================================================================"
 

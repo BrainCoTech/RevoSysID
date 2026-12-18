@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# BrainCo REVO3-Unified-SysID v1.3.4 — 一键启动 5 步中文浏览器引导上位机
+# BrainCo REVO3-Unified-SysID v1.3.5 — 一键启动 5 步中文浏览器引导上位机
 #
 # 用法:
 #   ./start_gui.sh                     # 默认仅安全监听本机 127.0.0.1（默认端口 8765）

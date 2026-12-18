@@ -604,3 +604,37 @@ def test_v134_post1_audit_regressions(tmp_path: Path) -> None:
     assert 'renderJob(job, { markSynced: false })' in html_src
     assert "if (lastFinishedJobId === job.id) lastFinishedJobId = null;" in html_src
 
+
+def test_v135_readme_and_benchmark_report_consistency() -> None:
+    """Prevent stale package names, version strings, or mismatched benchmark reports in docs/UI."""
+    import json
+
+    from revo3_unified import __version__
+    from revo3_unified.paths import package_dir, repo_root
+
+    root = repo_root()
+    readme_p = root / "README.md"
+    ready_rep_p = root / "ready_to_use_assets" / "benchmark_report.json"
+    pre_rep_p = root / "pretrained" / "revo3_right_v1" / "benchmark_report.json"
+    if not (readme_p.is_file() and ready_rep_p.is_file() and pre_rep_p.is_file()):
+        pytest.skip("Repository docs/benchmark_report files not present in this layout")
+
+    ready_rep = json.loads(ready_rep_p.read_text(encoding="utf-8"))
+    pre_rep = json.loads(pre_rep_p.read_text(encoding="utf-8"))
+    assert ready_rep == pre_rep
+    assert ready_rep["version"] == __version__
+    assert ready_rep["native_xml_delayed_2ms_holdout"]["current_rmse_ma"] is None
+
+    readme = readme_p.read_text(encoding="utf-8")
+    assert "RevoSysID-Linux-v1.2.0" not in readme
+    assert "v1.2.0" not in readme
+    assert f"RevoSysID-Source-v{__version__}.tar.gz" in readme
+    assert f"{ready_rep['greybox_2ms']['unseen_holdout_5finger']['rmse_deg']:.3f}°" in readme
+    assert f"{ready_rep['greybox_12p5ms']['unseen_holdout_5finger']['rmse_deg']:.3f}°" in readme
+    assert f"{ready_rep['native_xml_delayed_2ms_holdout']['rmse_deg']:.3f}°" in readme
+
+    html_src = (package_dir() / "gui_static" / "index.html").read_text(encoding="utf-8")
+    assert f"v{__version__}" in html_src
+    assert "2.5 分钟" not in html_src
+
+

@@ -2,7 +2,7 @@
 setlocal enabledelayedexpansion
 chcp 65001 >nul
 
-REM BrainCo REVO3-Unified-SysID v1.3.4 — Windows 10/11 一键安装脚本
+REM BrainCo REVO3-Unified-SysID v1.3.5 — Windows 10/11 一键安装脚本
 REM 用法:
 REM   install.bat                   默认安装 (含 PySide6 三维桌面界面)
 REM   install.bat --with-hardware   同时安装 BrainCo REVO3 硬件 SDK (bc-revo3-sdk)
@@ -36,7 +36,7 @@ exit /b 0
 :args_done
 
 echo ================================================================
-echo   BrainCo REVO3-Unified-SysID v1.3.4 - Windows 安装向导
+echo   BrainCo REVO3-Unified-SysID v1.3.5 - Windows 安装向导
 echo   目录: %CD%
 echo ================================================================
 

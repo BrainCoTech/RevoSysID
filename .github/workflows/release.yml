@@ -11,7 +11,7 @@ on:
       release_tag:
         description: "GitHub Release tag name"
         required: true
-        default: "v1.3.4"
+        default: "v1.3.5"
         type: string
       publish_release:
         description: "Publish / update GitHub Release with Ubuntu & Windows packages"
@@ -80,7 +80,7 @@ jobs:
           python -m pip install --upgrade pip wheel
           python -m pip install pyinstaller -e ".[qt,hardware,dev]"
 
-      - name: Run full pytest suite (45 tests including 3D dual-pose Qt GUI, firmware gate & C kernel)
+      - name: Run full pytest suite (46 tests including 3D dual-pose Qt GUI, firmware gate & C kernel)
         shell: bash
         env:
           CI: "true"
@@ -151,12 +151,15 @@ jobs:
              - **三维双姿态同步渲染**：基于 MuJoCo OpenGL 工作室级光照渲染**真机/仿真反馈实体手**与**期望轨迹半透明青色幻影手**（支持同屏叠加、左右分屏对比、3D 指尖轨迹线、指尖空间误差矢量、电流/误差热力着色）及 2D 实时角度/电流曲线。
              - **零硬件灰盒实时预演与采数离线回放**：无需连接硬件即可实时预演 21-DoF 电-机灰盒动力学（含传输时延、拇指 45° 差速耦合、四象限反电势与摩擦），或加载 `feedback.npz` / `manifest.json` 逐帧回放对比期望与真机反馈。
           2. **辨识精度、稳定性与速度全面升级**
-             - 实机未见增益留出位置 RMSE：**`0.312°` (`dt=2ms`) / `0.401°` (`dt=12.5ms` 80Hz RL 步长)**，全手 21-DoF C 批量多线程拟合仅需 **`~60s`**（较初始版本提速 **`3.55×`**），Qt 3D 视口渲染提速 **`2.74×`**。
-             - 内置**预编译多核原生 C 滚动加速核**（Ubuntu `unified_kernel_prebuilt.so` / Windows `unified_kernel_prebuilt.dll`），终端用户无需安装 GCC 或 Visual Studio 即享原生多核加速。
-          3. **v1.3.4 固件版本强门禁 (`>= 0.1.5`) 与安全加固**
-             - **固件版本准入限制**：全链路（底层驱动 `Revo3Device.connect`、PySide6 桌面端、Web 向导、CLI 采数/监控）强制要求 REVO3 控制器固件版本为 **`0.1.5` 及之后版本 (`>= 0.1.5`)**，自动拦截低版本或异常固件并在扫描时显式告警；对 `> 0.1.5` 新固件在进入 Servo 闭环前自动切换整手 `Mit` 控制模式，同时保留硬件急停 (`E-STOP`) 的无条件紧急停机能力。
-             - **安全沙箱与碰撞预筛强校验**：内置激励计划完整 SHA-256 指纹强校验、Web GUI 工作区路径沙箱与跨平台打包运行库加固。
-          4. **开箱即用多仿真器资产 (`ready_to_use_assets/`)**
+             - 随包出厂右手模型（`REVO3-UT2-R01`）在随包多工况基准集上的五指留出位置 RMSE：**`1.018°` (`dt=2ms`) / `1.142°` (`dt=12.5ms` 80Hz RL 步长)**；针对单台实机（`BCUTR2291`）9 组多增益采数重新拟合后，未见增益留出 RMSE **`0.312°` (`dt=2ms`) / `0.401°` (`dt=12.5ms`)**；全手 21-DoF C 批量多线程拟合仅需 **`~60s`**（较初始版本提速 **`3.55×`**），Qt 3D 视口渲染提速 **`2.74×`**。
+             - 内置**预编译多核原生 C 滚动加速核**（Ubuntu `unified_kernel_prebuilt.so` / Windows `unified_kernel_prebuilt.dll`），启用 `-ffp-contract=off` 保证跨 CPU 严格 IEEE-754 浮点一致性，终端用户无需安装 GCC 或 Visual Studio 即享原生多核加速。
+          3. **v1.3.5 文档与基准报告同步**
+             - 修复 `README.md` 残留的 `RevoSysID-Linux-v1.2.0` 旧包名与 `v1.2.0` 旧精度表，统一为 `v1.3.5` 发布包名及 `REVO3-UT2-R01` 实测基准（明确区分原生 MuJoCo XML 含时延/无时延结果），修正路径编号与目录树说明。
+             - 同步 `pretrained/revo3_right_v1/benchmark_report.json` 与 `ready_to_use_assets/benchmark_report.json` 保持完全一致；修正 Web 向导中出厂模型指标口径及 `2.5 分钟` 旧耗时标签；新增文档与报告一致性回归测试。
+          4. **固件版本强门禁 (`>= 0.1.5`) 与安全加固**
+             - 全链路（底层驱动 `Revo3Device.connect`、PySide6 桌面端、Web 向导、CLI 采数/监控）强制要求 REVO3 控制器固件版本为 **`0.1.5` 及之后版本 (`>= 0.1.5`)**，对 `> 0.1.5` 新固件在进入 Servo 闭环前自动切换整手 `Mit` 控制模式，同时保留硬件急停 (`E-STOP`) 的无条件紧急停机能力。
+             - 内置激励计划完整 SHA-256 指纹强校验、Web GUI 工作区路径沙箱、SSH 默认仅监听 `127.0.0.1` 与跨平台打包运行库加固。
+          5. **开箱即用多仿真器资产 (`ready_to_use_assets/`)**
              - 独立预标定 MuJoCo MJCF (`ctrl[0..20]` 1:1 映射)、OpenUSD `.usda`（真 SI `N·m/deg` 驱动转换）、Isaac Lab `ArticulationCfg` 及 1024 组拉普拉斯后验域随机化参数。
 
           ### 下载与启动指南

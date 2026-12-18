@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# BrainCo REVO3-Unified-SysID v1.3.4 — 一键启动 PySide6 原生桌面三维连通与双姿态工作台
+# BrainCo REVO3-Unified-SysID v1.3.5 — 一键启动 PySide6 原生桌面三维连通与双姿态工作台
 #
 # 用法:
 #   ./start_qt_gui.sh                          # 启动三维灵巧手连通与期望/真机双姿态界面

@@ -1,5 +1,5 @@
 {
-  "version": "1.3.4",
+  "version": "1.3.5",
   "dataset": "revo3_right_multiregime_v2.npz",
   "model": "revo3_right_unified.json",
   "serial_number": "REVO3-UT2-R01",

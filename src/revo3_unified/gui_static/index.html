@@ -435,7 +435,7 @@
   <div class="brand">
     <div class="brand-mark">R3</div>
     <div>
-      <div class="brand-title">REVO3-Unified-SysID v1.3.4 引导上位机</div>
+      <div class="brand-title">REVO3-Unified-SysID v1.3.5 引导上位机</div>
       <div class="brand-sub">BrainCo REVO3 Ultra21 · 21 自由度电-机融合辨识 · MuJoCo / Isaac Lab 真 SI 资产与后验 DR 导出</div>
     </div>
   </div>
@@ -463,7 +463,7 @@
     </button>
     <button class="step-tab" data-step="4" onclick="goStep(4)">
       <div class="step-num">4</div>
-      <div><div class="step-label">2.5 分钟辨识</div><div class="step-desc">三阶段混合加速拟合</div></div>
+      <div><div class="step-label">关节辨识</div><div class="step-desc">三阶段混合加速拟合</div></div>
     </button>
     <button class="step-tab" data-step="5" onclick="goStep(5)">
       <div class="step-num">5</div>
@@ -483,7 +483,7 @@
         </div>
         <div class="btn-row">
           <button class="btn primary" id="btn-demo" onclick="runDemo()">▶ 运行 3 秒零硬件自检</button>
-          <button class="btn" onclick="goStep(5)">直接导出预辨识资产 →</button>
+          <button class="btn" onclick="goStep(5)">选择模型并导出 →</button>
         </div>
       </div>
 
@@ -496,7 +496,7 @@
 
       <div id="demo-banner" class="banner info">
         💡 <b>两条使用路径：</b>
-        ① <b>只想直接用仿真资产</b>：点右上角「直接导出预辨识资产」，即可一键生成并下载 v1.3.4 独立 MuJoCo + Isaac Lab + 后验 DR 资产包（实机未见增益留出 <code>0.312°</code> / 80 Hz <code>0.401°</code> · 基准集 <code>1.018°</code>）；
+        ① <b>只想直接用仿真资产</b>：点右上角「选择模型并导出」，即可一键生成并下载 v1.3.5 独立 MuJoCo + Isaac Lab + 后验 DR 资产包（出厂模型 <code>REVO3-UT2-R01</code>，随包基准集五指留出 <code>1.018°</code> @ 2 ms / <code>1.142°</code> @ 12.5 ms）；
         ② <b>想标定自己手里的 REVO3</b>：点击「下一步：连接与体检」，按向导完成 50 Hz 安全采数、三阶段辨识与资产导出。
       </div>
 
@@ -629,7 +629,7 @@
 
       <div class="step-nav">
         <button class="btn" onclick="goStep(2)">← 上一步</button>
-        <button class="btn primary" onclick="goStep(4)">下一步：2.5 分钟全手辨识 →</button>
+        <button class="btn primary" onclick="goStep(4)">下一步：全手辨识 →</button>
       </div>
     </div>
   </section>
@@ -639,7 +639,7 @@
     <div class="card">
       <div class="card-head">
         <div>
-          <h2 class="card-title">Step 4 · 一键全手 21 关节融合辨识（v1.3.4 三阶段并行混合引擎）</h2>
+          <h2 class="card-title">Step 4 · 一键全手 21 关节融合辨识（v1.3.5 三阶段并行混合引擎）</h2>
           <p class="card-sub">自动依次执行：Stage A 双相位电学环 → Stage B1 真 SI 逆动力学初值 → Stage B2 串联链 CMA-ES + 耦合高斯牛顿与拉普拉斯 DR → Stage C 门控残差与双引擎资产导出。</p>
         </div>
         <div class="btn-row">
@@ -710,7 +710,7 @@
       <div class="card-head">
         <div>
           <h2 class="card-title">Step 5 · 导出与下载 MuJoCo + Isaac Lab + 后验 DR 资产</h2>
-          <p class="card-sub">辨识成功后自动选中本次结果；也可手动选择内置 <code>v1.3.4</code> 出厂右手模型（实机留出 <code>0.312°</code> / 80 Hz <code>0.401°</code> · 基准集 <code>1.018°</code>），请核对下方模型路径后一键打包下载。</p>
+          <p class="card-sub">辨识成功后自动选中本次结果；也可手动选择内置 <code>v1.3.5</code> 出厂右手模型（<code>REVO3-UT2-R01</code>，随包基准集留出 <code>1.018°</code> @ 2 ms / <code>1.142°</code> @ 12.5 ms），请核对下方模型路径后一键打包下载。</p>
         </div>
         <div class="btn-row">
           <button class="btn primary" id="btn-export" disabled onclick="runExport()">📦 生成 MuJoCo + Isaac Lab 资产</button>
@@ -738,7 +738,7 @@
       </div>
       <div style="margin-bottom: 14px;">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--text);font-size:13px;">
-          <input type="checkbox" id="chk-exp-standalone" checked> 导出 Standalone 独立资产包（自动拷贝全部 meshes / textures / revo3_right.usd，拷到任何项目直接可用）
+          <input type="checkbox" id="chk-exp-standalone" checked> 导出 Standalone 独立资产包（自动拷贝全部 meshes / textures / revo3_right.usd；完整灰盒执行器模式还需在对应 Python 环境安装本包）
         </label>
       </div>
 
